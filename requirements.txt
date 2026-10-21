@@ -17,7 +17,7 @@ bioutils==0.6.1
     #   hgvs
 cdot @ git+https://github.com/SACGF/cdot.git@02063c490d4888a37cc6375a83e8b23cbd11d299
     # via -r requirements.in
-certifi==2026.5.20
+certifi==2026.10.19
     # via requests
 charset-normalizer==3.4.7
     # via requests
@@ -27,7 +27,7 @@ configparser==7.2.0
     # via hgvs
 decorator==5.3.1
     # via ipython
-django==6.0.6
+django==6.0.9
     # via -r requirements.in
 executing==2.2.1
     # via stack-data
@@ -90,7 +90,7 @@ requests==2.34.2
     #   cdot
 sortedcontainers==2.4.0
     # via intervaltree
-sqlparse==0.5.5
+sqlparse==0.6.0
     # via
     #   django
     #   yoyo-migrations
@@ -106,7 +106,7 @@ traitlets==5.15.1
     #   matplotlib-inline
 typing-extensions==4.15.0
     # via biocommons-seqrepo
-urllib3==2.7.0
+urllib3==2.8.0
     # via requests
 wcwidth==0.8.1
     # via prompt-toolkit
