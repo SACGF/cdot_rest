@@ -299,6 +299,13 @@ class ImportTranscriptsCommandTests(SimpleTestCase):
         self.command._insert_transcripts(self.redis, "0.2.32", "RefSeq", grch38_again)
         self.assertEqual(int(self.redis.get("refseq_count")), 1)
 
+    def test_non_integer_numbers(self):
+        # ijson parses non-integers as Decimal by default, which json.dumps can't serialize
+        tx = self._tx("NM_000059.3", "GRCh38")
+        tx["some_score"] = 0.5
+        self.command._insert_transcripts(self.redis, "0.2.36", "RefSeq", self._gz({"NM_000059.3": tx}))
+        self.assertEqual(json.loads(self.redis.get("NM_000059.3"))["some_score"], 0.5)
+
     def test_store_release(self):
         self.command._store_release(self.redis, "0.2.32", {
             "html_url": "https://github.com/SACGF/cdot/releases/tag/data_v0.2.32"})

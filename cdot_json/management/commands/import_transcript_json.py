@@ -211,7 +211,7 @@ class Command(BaseCommand):
             # Make this an iterator so that we can pass it and it also does work for us
             def transcripts_iter():
                 nonlocal new_accessions
-                for transcript_id, transcript in ijson.kvitems(cdot_json_file, 'transcripts'):
+                for transcript_id, transcript in ijson.kvitems(cdot_json_file, 'transcripts', use_float=True):
                     transcript["cdot_data_version"] = cdot_data_version
                     batch[transcript_id] = json.dumps(transcript)
                     versionless = transcript_id.rsplit(".", 1)[0]
@@ -233,7 +233,7 @@ class Command(BaseCommand):
             logging.info("Adding gene data")
             cdot_json_file.seek(0)
             genes_data = {}
-            for gene_id, gene in ijson.kvitems(cdot_json_file, 'genes'):
+            for gene_id, gene in ijson.kvitems(cdot_json_file, 'genes', use_float=True):
                 if gene_symbol := gene["gene_symbol"]:
                     genes_data[gene_symbol] = json.dumps(gene)
                     if len(genes_data) >= self.BATCH_SIZE:
