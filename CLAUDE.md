@@ -32,8 +32,9 @@ python3 manage.py import_transcript_json cdot_json \
 ```
 
 Dependencies are managed with [uv](https://docs.astral.sh/uv/); `requirements*.txt` are
-compiled from `requirements*.in`. Note `requirements.in` pins `cdot` to its git `main` branch
-because the `latest` loader depends on `cdot.data_release` helpers not yet in a PyPI release.
+compiled from `requirements*.in`. `cdot` comes from PyPI (`>=0.2.38`, which indexes
+`alt_alignments` in region queries). Upgrade it with `uv pip compile requirements.in -o
+requirements.txt --upgrade-package cdot` (and the same for `requirements-test`).
 
 ## Architecture
 

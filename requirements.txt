@@ -15,7 +15,7 @@ bioutils==0.6.1
     #   biocommons-seqrepo
     #   cdot
     #   hgvs
-cdot @ git+https://github.com/SACGF/cdot.git@02063c490d4888a37cc6375a83e8b23cbd11d299
+cdot==0.2.38
     # via -r requirements.in
 certifi==2026.10.19
     # via requests
