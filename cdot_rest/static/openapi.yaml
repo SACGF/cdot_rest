@@ -13,6 +13,11 @@ info:
     A transcript accession may be **versioned** (`NM_000059.3`) or **versionless** (`NM_000059`).
     RefSeq/Ensembl accessions contain no internal `.`, so the presence of a `.` is what marks an
     explicit version. Versionless lookups expand to *all* stored versions of that accession.
+
+    ### LRG
+    An LRG transcript name (`LRG_1097t3`) can be used wherever a transcript accession can. It
+    returns its RefSeq transcript, whose `id` stays the RefSeq accession. A genomic LRG
+    (`LRG_1097`) can be used as a region contig, or looked up with `/refseqgene/{accession}`.
   contact:
     name: cdot
     url: https://github.com/SACGF/cdot_rest
@@ -42,11 +47,15 @@ paths:
         For a **versionless** accession (e.g. `NM_000059`) this returns an object containing
         *every* stored version, keyed by full accession. Choose the lookup form to match the
         response shape you want.
+
+        An LRG transcript name (e.g. `LRG_1097t3`) returns its RefSeq transcript.
       parameters:
         - name: transcript_version
           in: path
           required: true
-          description: Transcript accession, versioned (`NM_000059.3`) or versionless (`NM_000059`).
+          description: |
+            Transcript accession, versioned (`NM_000059.3`) or versionless (`NM_000059`), or an LRG
+            transcript (`LRG_1097t3`).
           schema:
             type: string
           examples:
@@ -83,6 +92,8 @@ paths:
         - **Versioned** ids that are missing are present in the response with a value of `null`.
         - **Versionless** ids are expanded to all of their available versions; an unknown
           versionless id contributes no keys.
+        - **LRG** transcript ids (`LRG_1097t3`) are keyed by the LRG name, with their RefSeq
+          transcript as the value (or `null` if unknown).
 
         At most `10000` ids may be requested (after versionless expansion the number of returned
         transcripts may be larger).
@@ -99,7 +110,7 @@ paths:
                   maxItems: 10000
                   items:
                     type: string
-                  description: List of transcript accessions (versioned and/or versionless).
+                  description: List of transcript accessions (versioned and/or versionless) or LRG transcripts.
             example:
               ids: [NM_001001890.3, NM_001001890, ENST00000344691.8]
       responses:
@@ -143,6 +154,34 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Gene"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /refseqgene/{accession}:
+    get:
+      tags: [Genes]
+      operationId: getRefSeqGene
+      summary: Get a RefSeqGene (NG_) by accession or LRG
+      description: |
+        Returns a RefSeqGene record: its NG_ `accession`, its `lrg` (if any) and where it is placed
+        on each genome build. NG_ coordinates are the same in every build.
+      parameters:
+        - name: accession
+          in: path
+          required: true
+          description: RefSeqGene accession (`NG_011340.1`) or LRG (`LRG_1097`).
+          schema:
+            type: string
+          example: LRG_1097
+      responses:
+        "503":
+          $ref: "#/components/responses/DataLoading"
+        "200":
+          description: A RefSeqGene record.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefSeqGene"
         "404":
           $ref: "#/components/responses/NotFound"
 
@@ -292,7 +331,7 @@ paths:
         - name: contig
           in: path
           required: true
-          description: Contig / chromosome accession.
+          description: Contig / chromosome accession, RefSeqGene (`NG_011340.1`) or LRG (`LRG_1097`).
           schema:
             type: string
           example: NC_000021.8
@@ -403,6 +442,35 @@ components:
             cds_end: 34887112
             exons:
               - [34787800, 34792610, 5, 2474, 7283, null]
+
+    RefSeqGene:
+      type: object
+      properties:
+        accession:
+          type: string
+          description: RefSeqGene (NG_) accession.
+        lrg:
+          type: string
+          description: LRG name, if the RefSeqGene has one.
+        genome_builds:
+          type: object
+          description: |
+            Placements on each genome build, keyed by build name. Each is a list of
+            `{contig, start, stop, strand}`, plus `gap` (a CIGAR-like string) when the NG_ does not
+            match the genome exactly.
+          additionalProperties:
+            type: array
+            items:
+              type: object
+      example:
+        accession: NG_011340.1
+        lrg: LRG_1097
+        genome_builds:
+          GRCh38:
+            - contig: NC_000007.14
+              start: 94651324
+              stop: 94671695
+              strand: "+"
 
     TranscriptMap:
       type: object

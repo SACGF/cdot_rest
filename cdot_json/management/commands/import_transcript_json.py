@@ -177,6 +177,20 @@ class Command(BaseCommand):
         return json.dumps(new)
 
 
+    def _insert_refseqgene(self, r: Redis, cdot_json_file):
+        """ RefSeqGenes (NG_) and LRG -> NG_ index. Each per-build file has its own build's
+            placements, so merge genome_builds. Data without 'refseqgene' has nothing to add. """
+        logging.info("Adding RefSeqGenes")
+        cdot_json_file.seek(0)
+        for accession, refseqgene in ijson.kvitems(cdot_json_file, 'refseqgene', use_float=True):
+            key = f"refseqgene:{accession}"
+            refseqgene_json = json.dumps(refseqgene)
+            if existing_json := r.get(key):
+                refseqgene_json = self._merge_genome_builds(existing_json, refseqgene_json)
+            r.set(key, refseqgene_json)
+            if lrg := refseqgene.get("lrg"):
+                r.set(f"lrg_refseqgene:{lrg}", accession)
+
     BATCH_SIZE = 10000
 
     def _flush_transcripts(self, r: Redis, batch):
@@ -205,6 +219,7 @@ class Command(BaseCommand):
             # serialized JSON at once was the peak memory consumer.
             logging.info("Reading and inserting transcripts into Redis...")
             versions_by_accession = {}  # versionless accession -> set of full accessions
+            lrg_transcripts = {}  # LRG transcript (LRG_1t1) -> RefSeq accession
             new_accessions = 0
             batch = {}
 
@@ -216,6 +231,8 @@ class Command(BaseCommand):
                     batch[transcript_id] = json.dumps(transcript)
                     versionless = transcript_id.rsplit(".", 1)[0]
                     versions_by_accession.setdefault(versionless, set()).add(transcript_id)
+                    if lrg := transcript.get("lrg"):
+                        lrg_transcripts[f"lrg_transcript:{lrg}"] = transcript_id
                     if len(batch) >= self.BATCH_SIZE:
                         new_accessions += self._flush_transcripts(r, batch)
                         batch.clear()
@@ -251,6 +268,10 @@ class Command(BaseCommand):
             for versionless, version_set in versions_by_accession.items():
                 r.sadd(f"versions:{versionless}", *tuple(version_set))
             del versions_by_accession
+            if lrg_transcripts:
+                r.mset(lrg_transcripts)
+
+            self._insert_refseqgene(r, cdot_json_file)
 
             logging.info("Adding transcript interval trees")
             for contig, iv_tree in tx_intervals.items():

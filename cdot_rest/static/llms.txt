@@ -13,6 +13,8 @@ Base URL: `https://cdotlib.org`
 - RefSeq/Ensembl accessions contain no internal `.`, so a `.` marks an explicit **version**.
 - **Versioned** lookup (`NM_000059.3`) returns one transcript record.
 - **Versionless** lookup (`NM_000059`) returns *every stored version*, keyed by full accession.
+- An **LRG transcript** (`LRG_1097t3`) works wherever a transcript accession does, returning its
+  RefSeq transcript (whose `id` stays the RefSeq accession).
 - A **gene symbol** is e.g. `BRCA2`.
 - Genome builds are exactly: `GRCh37`, `GRCh38`, `T2T-CHM13v2.0`.
 
@@ -63,9 +65,17 @@ curl 'https://cdotlib.org/transcripts/gene/BRCA2/mane/GRCh38?annotation_consorti
 ```
 
 List transcripts overlapping a genomic region (`aln_method` is `splign` for RefSeq,
-`genebuild` for Ensembl):
+`genebuild` for Ensembl). The contig can also be a RefSeqGene (`NG_011340.1`) or genomic LRG
+(`LRG_1097`), in its own coordinates:
 ```
 curl https://cdotlib.org/transcripts/region/NC_000021.8/splign/36160000/36261000
+curl https://cdotlib.org/transcripts/region/LRG_1097/splign/6000/6100
+```
+
+Get a RefSeqGene (NG_) by accession or LRG: its NG_ accession, LRG and placement on each build:
+```
+curl https://cdotlib.org/refseqgene/LRG_1097
+curl https://cdotlib.org/refseqgene/NG_011340.1
 ```
 
 While a new data release is loading (every few months, around 20 minutes) all endpoints return

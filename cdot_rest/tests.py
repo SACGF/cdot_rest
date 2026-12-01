@@ -520,3 +520,68 @@ class BatchTranscriptsViewTests(SimpleTestCase):
         from cdot_rest.views import MAX_BATCH_SIZE
         response = self._post({"ids": ["NM_000059.2"] * (MAX_BATCH_SIZE + 1)})
         self.assertEqual(response.status_code, 400)
+
+
+class RefSeqGeneTests(SimpleTestCase):
+    """ LRG transcripts and RefSeqGene (NG_) data, imported then served (issue #22) """
+    NG = "NG_011340.1"
+
+    @classmethod
+    def _gz(cls, build, contig):
+        transcript = {
+            "id": "NM_015068.3", "gene_name": "PEG10", "lrg": "LRG_1097t3", "lrg_protein": "LRG_1097p3",
+            "start_codon": 10, "stop_codon": 900,
+            "genome_builds": {build: {
+                "contig": contig, "strand": "+", "exons": [[1000, 2000, 0, 1, 1000, None]],
+                "alt_alignments": {cls.NG: [{"strand": "+", "exons": [[5000, 6000, 0, 1, 1000, None]]}]},
+            }},
+        }
+        refseqgene = {"lrg": "LRG_1097", "genome_builds": {build: [
+            {"contig": contig, "start": 0, "stop": 20000, "strand": "+", "gap": None}]}}
+        payload = {"transcripts": {"NM_015068.3": transcript}, "genes": {}, "refseqgene": {cls.NG: refseqgene}}
+        buf = io.BytesIO()
+        with gzip.GzipFile(fileobj=buf, mode="wb") as f:
+            f.write(json.dumps(payload).encode())
+        buf.seek(0)
+        return gzip.GzipFile(fileobj=buf)
+
+    def setUp(self):
+        from cdot_json.management.commands.import_transcript_json import Command
+        cache.clear()
+        self.redis = fakeredis.FakeStrictRedis()
+        command = Command()
+        command._insert_transcripts(self.redis, "0.2.39", "RefSeq", self._gz("GRCh37", "NC_000007.13"))
+        command._insert_transcripts(self.redis, "0.2.39", "RefSeq", self._gz("GRCh38", "NC_000007.14"))
+        self.redis.set("cdot_data_version", "0.2.39")
+        patcher = mock.patch("cdot_rest.views._get_redis", return_value=self.redis)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_lrg_transcript(self):
+        response = self.client.get(reverse("transcript", args=["LRG_1097t3"]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["id"], "NM_015068.3")
+        self.assertEqual(set(response.json()["genome_builds"]), {"GRCh37", "GRCh38"})
+        self.assertEqual(self.client.get(reverse("transcript", args=["LRG_1t1"])).status_code, 404)
+
+    def test_lrg_transcript_batch(self):
+        response = self.client.post(reverse("transcripts"), content_type="application/json",
+                                    data=json.dumps({"ids": ["LRG_1097t3", "LRG_1t1"]}))
+        self.assertEqual(response.json()["LRG_1097t3"]["id"], "NM_015068.3")
+        self.assertIsNone(response.json()["LRG_1t1"])
+
+    def test_refseqgene(self):
+        for accession in [self.NG, "LRG_1097"]:
+            response = self.client.get(reverse("refseqgene", args=[accession]))
+            self.assertEqual(response.status_code, 200)
+            data = response.json()
+            self.assertEqual((data["accession"], data["lrg"]), (self.NG, "LRG_1097"))
+            self.assertEqual(set(data["genome_builds"]), {"GRCh37", "GRCh38"})
+        for accession in ["NG_999999.1", "LRG_1", "NM_015068.3"]:
+            self.assertEqual(self.client.get(reverse("refseqgene", args=[accession])).status_code, 404)
+
+    def test_region_on_lrg(self):
+        for contig in [self.NG, "LRG_1097"]:
+            response = self.client.get(reverse("transcripts_for_region", args=[contig, "splign", 5500, 5600]))
+            [tx] = response.json()["results"]
+            self.assertEqual((tx["tx_ac"], tx["alt_ac"]), ("NM_015068.3", contig))
