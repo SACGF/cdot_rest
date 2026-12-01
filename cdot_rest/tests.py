@@ -322,7 +322,7 @@ class ImportTranscriptsCommandTests(SimpleTestCase):
 
 
 class ScheduledUpdateTests(SimpleTestCase):
-    """ 'latest --if-newer --staging-db' is run on a timer: skip if already loaded, otherwise load
+    """ 'latest --staging-db' can be run on a timer: skip if already loaded, otherwise load
         into a spare db and swap it live, never leaving the site empty or half-loaded. """
     MODULE = "cdot_json.management.commands.import_transcript_json"
 
@@ -338,8 +338,8 @@ class ScheduledUpdateTests(SimpleTestCase):
     def _redis(self, **kwargs):
         return fakeredis.FakeStrictRedis(server=self.server, db=kwargs.get("db", 0))
 
-    def _call(self, latest_version, load=None, releases=()):
-        """ Run 'latest --if-newer --staging-db=1', with 'load' standing in for the download/insert """
+    def _call(self, latest_version, load=None, releases=(), args=()):
+        """ Run 'latest --staging-db=1', with 'load' standing in for the download/insert """
         from django.core.management import call_command
         releases_response = mock.Mock(**{"json.return_value": list(releases)})
         with mock.patch(f"{self.MODULE}.Redis", side_effect=self._redis), \
@@ -347,13 +347,25 @@ class ScheduledUpdateTests(SimpleTestCase):
                            return_value=(latest_version, {"html_url": "url"})), \
                 mock.patch(f"{self.MODULE}.requests.get", return_value=releases_response), \
                 mock.patch(f"{self.MODULE}.Command._load", side_effect=load) as mock_load:
-            call_command("import_transcript_json", "latest", "--if-newer", "--staging-db=1")
+            call_command("import_transcript_json", "latest", "--staging-db=1", *args)
         return mock_load
 
     def test_already_loaded_does_nothing(self):
         mock_load = self._call("0.2.34")
         mock_load.assert_not_called()
         self.assertEqual(self.live.get("NM_000059.3"), b"old")
+
+    def test_already_loaded_if_newer(self):
+        """ Older cdot-update.service files pass --if-newer """
+        mock_load = self._call("0.2.34", args=["--if-newer"])
+        mock_load.assert_not_called()
+
+    def test_already_loaded_force(self):
+        def load(r, *args):
+            r.mset({"refseq_count": 100, "ensembl_count": 100, "cdot_data_version": "0.2.34"})
+
+        mock_load = self._call("0.2.34", load=load, args=["--force"])
+        mock_load.assert_called_once()
 
     def test_new_release_swapped_in(self):
         def load(r, *args):

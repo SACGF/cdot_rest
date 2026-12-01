@@ -24,8 +24,8 @@ python3 manage.py test cdot_rest.tests.BatchTranscriptsViewTests             # o
 python3 manage.py test cdot_rest.tests.BatchTranscriptsViewTests.test_mixed_batch  # one test
 
 # Load data into Redis (requires a running Redis on localhost:6379, db 0)
-python3 manage.py import_transcript_json latest [--clear]
-python3 manage.py import_transcript_json latest --if-newer --clear   # what the cdot-update.timer runs
+python3 manage.py import_transcript_json latest --clear   # skips if already loaded (what the cdot-update.timer runs)
+python3 manage.py import_transcript_json latest --clear --force   # reload the same release (eg to re-index with new code)
 python3 manage.py import_transcript_json cdot_json \
     --annotation-consortium=RefSeq --cdot-data-version=0.2.32 \
     cdot-0.2.32.refseq.GRCh38.json.gz [--clear]
