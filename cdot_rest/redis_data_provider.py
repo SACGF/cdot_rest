@@ -7,6 +7,21 @@ import redis
 from cdot.hgvs.dataproviders import LocalDataProvider
 
 
+def get_transcript_key(r: redis.Redis, accession):
+    """ Redis key of a transcript - an LRG transcript (LRG_1t1) is stored as its RefSeq transcript """
+    if accession.startswith("LRG_"):
+        if refseq_accession := r.get(f"lrg_transcript:{accession}"):
+            return refseq_accession.decode()
+    return accession
+
+
+def get_refseqgene_for_lrg(r: redis.Redis, lrg):
+    """ RefSeqGene (NG_) accession of an LRG (eg 'LRG_1'), None if unknown """
+    if accession := r.get(f"lrg_refseqgene:{lrg}"):
+        return accession.decode()
+    return None
+
+
 class RedisDataProvider(LocalDataProvider):
     def __init__(self, r: redis.Redis):
         super().__init__()
@@ -20,9 +35,12 @@ class RedisDataProvider(LocalDataProvider):
 
     def _get_transcript(self, tx_ac):
         transcript = None
-        if t_str := self.redis.get(tx_ac):
+        if t_str := self.redis.get(get_transcript_key(self.redis, tx_ac)):
             transcript = json.loads(t_str)
         return transcript
+
+    def _get_refseqgene_for_lrg(self, lrg):
+        return get_refseqgene_for_lrg(self.redis, lrg)
 
     def _get_gene(self, gene):
         gene_data = None

@@ -9,11 +9,18 @@ from django.views.decorators.cache import cache_page
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from cdot_rest.redis_data_provider import RedisDataProvider
+from cdot_rest.redis_data_provider import RedisDataProvider, get_refseqgene_for_lrg, get_transcript_key
 
 MINUTE_SECONDS = 60
 HOUR_SECONDS = MINUTE_SECONDS * 60
 DAY_SECONDS = HOUR_SECONDS * 24
+
+# The client contract: each name is a feature of this server a client may rely on. Add one in the same
+# change as a client-visible feature, and never remove one. Some also need a data release, which
+# the client checks against the capabilities' data_version.
+API_FEATURES = (
+    "lrg",  # LRG transcripts in /transcript and /transcripts, /refseqgene, NG_/LRG region queries
+)
 
 # Cap on how many ids a single batch request may ask for (after versionless expansion the
 # number of returned transcripts can be larger - this only limits the requested ids).
@@ -39,8 +46,9 @@ def require_data_loaded(view_func):
 
 
 def _is_versionless(accession):
-    """ RefSeq/Ensembl accessions have no internal '.', so a '.' means an explicit version """
-    return "." not in accession
+    """ RefSeq/Ensembl accessions have no internal '.', so a '.' means an explicit version.
+        LRG names (LRG_1t1) have no version. """
+    return "." not in accession and not accession.startswith("LRG_")
 
 
 def _version_sort_key(accession):
@@ -63,7 +71,7 @@ def _get_transcripts(r, accessions):
     """ MGET accessions, returning a dict keyed by accession with parsed JSON (None for misses) """
     if not accessions:
         return {}
-    values = r.mget(accessions)
+    values = r.mget([get_transcript_key(r, ac) for ac in accessions])
     return {ac: (json.loads(value) if value is not None else None)
             for ac, value in zip(accessions, values)}
 
@@ -106,6 +114,15 @@ def index(request):
     return render(request, 'index.html', context)
 
 
+def capabilities(request):
+    """ What this server supports, so a client can work against servers of different ages. Not cached
+        and answered while loading (data_version is then null), as data_version changes on a reload """
+    return JsonResponse({
+        "features": list(API_FEATURES),
+        "data_version": _decode(_get_redis().get("cdot_data_version")),
+    })
+
+
 @require_data_loaded
 @cache_page(DAY_SECONDS)
 def gene(request, gene_symbol):
@@ -129,11 +146,25 @@ def transcript(request, transcript_version):
             raise Http404(transcript_version + " not found")
         return JsonResponse(_get_transcripts(r, accessions))
 
-    data = r.get(transcript_version)
+    data = r.get(get_transcript_key(r, transcript_version))
     if data is None:
         raise Http404(transcript_version + " not found")
 
     return HttpResponse(data, content_type='application/json')
+
+
+@require_data_loaded
+@cache_page(DAY_SECONDS)
+def refseqgene(request, accession):
+    """ RefSeqGene (NG_) record, looked up by NG_ accession or LRG (eg LRG_1) """
+    r = _get_redis()
+    refseqgene_accession = accession
+    if accession.startswith("LRG_"):
+        refseqgene_accession = get_refseqgene_for_lrg(r, accession)
+    data = refseqgene_accession and r.get(f"refseqgene:{refseqgene_accession}")
+    if not data:
+        raise Http404(accession + " not found")
+    return JsonResponse({"accession": refseqgene_accession, **json.loads(data)})
 
 
 @csrf_exempt

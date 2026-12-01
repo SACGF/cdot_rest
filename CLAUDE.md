@@ -45,6 +45,9 @@ the views) is the contract that ties the two halves together:
 - `<gene_symbol>` (e.g. `BRCA2`) → JSON gene
 - `versions:<versionless_accession>` → Redis set of full accessions (powers versionless lookup)
 - `transcripts:<gene_name>` → Redis set of transcript accessions for a gene
+- `lrg_transcript:<LRG_1t1>` → RefSeq transcript accession of an LRG transcript
+- `refseqgene:<NG_accession>` → JSON RefSeqGene record (`genome_builds` merged across files)
+- `lrg_refseqgene:<LRG_1>` → RefSeqGene (NG_) accession of an LRG
 - `<contig>` → pickled interval tree (region queries)
 - `refseq_count` / `ensembl_count`, `cdot_data_version`, `cdot_release_url` → front-page metadata
 
