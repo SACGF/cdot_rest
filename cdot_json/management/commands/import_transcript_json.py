@@ -1,3 +1,4 @@
+import argparse
 import gzip
 import ijson
 import json
@@ -36,6 +37,8 @@ class Command(BaseCommand):
         parser_latest.add_argument('--force', action='store_true',
                                    help="Load even if the latest compatible release is already loaded (eg to re-index "
                                         "with new code)")
+        # Skipping is the default. Accepted so installed cdot-update.service files that pass it still work
+        parser_latest.add_argument('--if-newer', action='store_true', help=argparse.SUPPRESS)
 
         # Loading is additive/merge (genome_builds merge, counts accumulate, sets/interval trees union),
         # so upgrading to a new release on top of an old one leaves stale data behind. --clear wipes the

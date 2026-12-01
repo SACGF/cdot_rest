@@ -355,6 +355,11 @@ class ScheduledUpdateTests(SimpleTestCase):
         mock_load.assert_not_called()
         self.assertEqual(self.live.get("NM_000059.3"), b"old")
 
+    def test_already_loaded_if_newer(self):
+        """ Older cdot-update.service files pass --if-newer """
+        mock_load = self._call("0.2.34", args=["--if-newer"])
+        mock_load.assert_not_called()
+
     def test_already_loaded_force(self):
         def load(r, *args):
             r.mset({"refseq_count": 100, "ensembl_count": 100, "cdot_data_version": "0.2.34"})
