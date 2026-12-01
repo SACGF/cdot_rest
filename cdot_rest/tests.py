@@ -585,3 +585,19 @@ class RefSeqGeneTests(SimpleTestCase):
             response = self.client.get(reverse("transcripts_for_region", args=[contig, "splign", 5500, 5600]))
             [tx] = response.json()["results"]
             self.assertEqual((tx["tx_ac"], tx["alt_ac"]), ("NM_015068.3", contig))
+
+
+class CapabilitiesViewTests(SimpleTestCase):
+    def setUp(self):
+        self.redis = fakeredis.FakeStrictRedis()
+        patcher = mock.patch("cdot_rest.views._get_redis", return_value=self.redis)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_capabilities(self):
+        # Answered while loading
+        data = self.client.get(reverse("capabilities")).json()
+        self.assertEqual(data, {"features": ["lrg"], "data_version": None})
+        # Not cached
+        self.redis.set("cdot_data_version", "0.2.38")
+        self.assertEqual(self.client.get(reverse("capabilities")).json()["data_version"], "0.2.38")

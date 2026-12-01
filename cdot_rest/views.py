@@ -15,6 +15,13 @@ MINUTE_SECONDS = 60
 HOUR_SECONDS = MINUTE_SECONDS * 60
 DAY_SECONDS = HOUR_SECONDS * 24
 
+# The client contract: each name is a feature of this server a client may rely on. Add one in the same
+# change as a client-visible feature, and never remove one. Some also need a data release, which
+# the client checks against the capabilities' data_version.
+API_FEATURES = (
+    "lrg",  # LRG transcripts in /transcript and /transcripts, /refseqgene, NG_/LRG region queries
+)
+
 # Cap on how many ids a single batch request may ask for (after versionless expansion the
 # number of returned transcripts can be larger - this only limits the requested ids).
 MAX_BATCH_SIZE = 10000
@@ -105,6 +112,15 @@ def index(request):
         "cdot_release_url": _decode(r.get("cdot_release_url")),
     }
     return render(request, 'index.html', context)
+
+
+def capabilities(request):
+    """ What this server supports, so a client can work against servers of different ages. Not cached
+        and answered while loading (data_version is then null), as data_version changes on a reload """
+    return JsonResponse({
+        "features": list(API_FEATURES),
+        "data_version": _decode(_get_redis().get("cdot_data_version")),
+    })
 
 
 @require_data_loaded

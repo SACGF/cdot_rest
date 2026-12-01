@@ -34,8 +34,42 @@ tags:
     description: Look up transcript records
   - name: Genes
     description: Look up gene records
+  - name: Server
+    description: What this server supports
 
 paths:
+  /capabilities:
+    get:
+      tags: [Server]
+      operationId: getCapabilities
+      summary: Features and loaded data version
+      description: |
+        Lets a client check what a server supports before relying on it. `features` lists what the
+        server code supports; names are only ever added. Some features also need a data release:
+        `lrg` needs `data_version` 0.2.38 or later. `data_version` is `null` while data is loading.
+        This endpoint is not cached and still answers while data is loading.
+      responses:
+        "200":
+          description: Server capabilities.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  features:
+                    type: array
+                    items:
+                      type: string
+                    description: |
+                      Features of this server. `lrg`: LRG transcripts in `/transcript` and
+                      `/transcripts`, `/refseqgene`, and NG_/LRG contigs in region queries.
+                  data_version:
+                    type: [string, "null"]
+                    description: cdot data release loaded, `null` while loading.
+              example:
+                features: [lrg]
+                data_version: 0.2.38
+
   /transcript/{transcript_version}:
     get:
       tags: [Transcripts]

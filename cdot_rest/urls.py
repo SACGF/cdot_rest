@@ -8,6 +8,7 @@ from cdot_rest import views
 
 urlpatterns = [
     path('', views.index, name='index'),
+    path('capabilities', views.capabilities, name='capabilities'),
     path('transcript/<transcript_version>', views.transcript, name='transcript'),
     path('transcripts', views.transcripts, name='transcripts'),
     path('gene/<gene_symbol>', views.gene, name='gene'),

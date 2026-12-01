@@ -20,6 +20,11 @@ Base URL: `https://cdotlib.org`
 
 ## Endpoints
 
+What this server supports (`features`, eg `lrg`) and the data release loaded (`data_version`, `null` while loading). LRG support needs `lrg` and data 0.2.38 or later:
+```
+curl https://cdotlib.org/capabilities
+```
+
 Get one transcript (versioned) or all versions (versionless):
 ```
 curl https://cdotlib.org/transcript/NM_000059.3
