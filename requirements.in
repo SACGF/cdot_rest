@@ -2,5 +2,5 @@ Django
 gunicorn
 redis
 ijson
-# >= 0.2.38: region queries include alt_alignments (PAR chrY, alt loci and patches)
-cdot>=0.2.38
+# >= 0.2.39: LRG and RefSeqGene (NG_) region queries
+cdot>=0.2.39

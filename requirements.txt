@@ -15,7 +15,7 @@ bioutils==0.6.1
     #   biocommons-seqrepo
     #   cdot
     #   hgvs
-cdot==0.2.38
+cdot==0.2.39
     # via -r requirements.in
 certifi==2026.10.19
     # via requests
