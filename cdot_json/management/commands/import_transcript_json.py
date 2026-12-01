@@ -33,8 +33,9 @@ class Command(BaseCommand):
         parser_file.add_argument('filename', help="cdot json.gz file")
         # No extra params - handles automatically
         parser_latest = subparsers.add_parser("latest", help="Automatically retrieve latest from cdot GitHub")
-        parser_latest.add_argument('--if-newer', action='store_true',
-                                   help="Do nothing if the latest compatible release is already loaded (for scheduled runs)")
+        parser_latest.add_argument('--force', action='store_true',
+                                   help="Load even if the latest compatible release is already loaded (eg to re-index "
+                                        "with new code)")
 
         # Loading is additive/merge (genome_builds merge, counts accumulate, sets/interval trees union),
         # so upgrading to a new release on top of an old one leaves stale data behind. --clear wipes the
@@ -57,7 +58,7 @@ class Command(BaseCommand):
             cdot_data_version, release = get_latest_data_version_and_release()
             if cdot_data_version is None:
                 raise CommandError("No data release on GitHub compatible with installed cdot client")
-            if options.get("if_newer"):
+            if not options.get("force"):
                 loaded_version = live_redis.get("cdot_data_version")
                 if loaded_version is not None and loaded_version.decode() == cdot_data_version:
                     logging.info("cdot data release %s already loaded, nothing to do", cdot_data_version)
@@ -87,7 +88,7 @@ class Command(BaseCommand):
 
         if staging_db is not None:
             self._swap_staging_live(live_redis, r, live_db, staging_db)
-        if subcommand == "latest" and options.get("if_newer"):
+        if subcommand == "latest":
             self._check_for_incompatible_release(cdot_data_version)
 
     def _load(self, r: Redis, subcommand, options, cdot_data_version, release):

@@ -28,7 +28,8 @@ source .venv/bin/activate
 
 Download the latest cdot data [release](https://github.com/SACGF/cdot/releases) (RefSeq and
 Ensembl, GRCh37 + GRCh38 + T2T-CHM13v2.0) straight from GitHub and load it. The release version is
-recorded and shown on the front page:
+recorded and shown on the front page. It does nothing if that release is already loaded; pass
+`--force` to load it again (eg so new server code re-indexes it):
 
 ```bash
 python3 manage.py import_transcript_json latest
