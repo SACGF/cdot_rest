@@ -55,6 +55,10 @@ The same accession can appear in multiple per-build files (eg a RefSeq transcrip
 GRCh37 and GRCh38 files); the loader merges their `genome_builds` rather than overwriting, so you
 can load builds separately.
 
+RefSeqGene (`NG_`) and LRG data is in a separate file (eg `cdot-0.2.39.refseqgene.json.gz`). Load it
+the same way (`--annotation-consortium=RefSeq`), after the RefSeq files, as its alignments are merged
+into the RefSeq transcripts already loaded.
+
 Because loading is additive, upgrading to a new release on top of an old one leaves stale data
 behind (accessions dropped in the new release, drifting counts). Pass `--clear` to flush the Redis
 db first for a clean reload — it works with either subcommand and clears before loading anything:

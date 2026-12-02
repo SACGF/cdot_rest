@@ -1,3 +1,4 @@
+import contextlib
 import gzip
 import io
 import json
@@ -535,39 +536,73 @@ class BatchTranscriptsViewTests(SimpleTestCase):
 
 
 class RefSeqGeneTests(SimpleTestCase):
-    """ LRG transcripts and RefSeqGene (NG_) data, imported then served (issue #22) """
+    """ LRG transcripts and RefSeqGene (NG_) data, imported then served (issues #22, #25). The NG_
+        alignments are in a separate RefSeqGene file, merged into the RefSeq transcripts on load """
     NG = "NG_011340.1"
+    NG_ALIGNMENTS = [{"strand": "+", "exons": [[5000, 6000, 0, 1, 1000, None]]}]
 
-    @classmethod
-    def _gz(cls, build, contig):
-        transcript = {
-            "id": "NM_015068.3", "gene_name": "PEG10", "lrg": "LRG_1097t3", "lrg_protein": "LRG_1097p3",
-            "start_codon": 10, "stop_codon": 900,
-            "genome_builds": {build: {
-                "contig": contig, "strand": "+", "exons": [[1000, 2000, 0, 1, 1000, None]],
-                "alt_alignments": {cls.NG: [{"strand": "+", "exons": [[5000, 6000, 0, 1, 1000, None]]}]},
-            }},
-        }
-        refseqgene = {"lrg": "LRG_1097", "genome_builds": {build: [
-            {"contig": contig, "start": 0, "stop": 20000, "strand": "+", "gap": None}]}}
-        payload = {"transcripts": {"NM_015068.3": transcript}, "genes": {}, "refseqgene": {cls.NG: refseqgene}}
+    @staticmethod
+    def _gz(payload):
         buf = io.BytesIO()
         with gzip.GzipFile(fileobj=buf, mode="wb") as f:
             f.write(json.dumps(payload).encode())
         buf.seek(0)
         return gzip.GzipFile(fileobj=buf)
 
+    @classmethod
+    def _refseq_gz(cls, build, contig):
+        transcript = {
+            "id": "NM_015068.3", "gene_name": "PEG10", "lrg": "LRG_1097t3", "lrg_protein": "LRG_1097p3",
+            "start_codon": 10, "stop_codon": 900,
+            "genome_builds": {build: {"contig": contig, "strand": "+", "exons": [[1000, 2000, 0, 1, 1000, None]]}},
+        }
+        return cls._gz({"transcripts": {"NM_015068.3": transcript}, "genes": {}})
+
+    @classmethod
+    def _refseqgene_gz(cls):
+        placements = {build: [{"contig": contig, "start": 0, "stop": 20000, "strand": "+", "gap": None}]
+                      for build, contig in [("GRCh37", "NC_000007.13"), ("GRCh38", "NC_000007.14")]}
+        refseqgene = {"lrg": "LRG_1097", "genome_builds": placements,
+                      "transcripts": {"NM_015068.3": cls.NG_ALIGNMENTS, "NM_999999.1": cls.NG_ALIGNMENTS}}
+        return cls._gz({"transcripts": {}, "refseqgene": {cls.NG: refseqgene}})
+
+    @classmethod
+    def load(cls, command, r):
+        """ RefSeq files then the RefSeqGene file, as 'latest' and the cdot_json subcommand load them """
+        command._insert_transcripts(r, "0.2.39", "RefSeq", cls._refseq_gz("GRCh37", "NC_000007.13"))
+        command._insert_transcripts(r, "0.2.39", "RefSeq", cls._refseq_gz("GRCh38", "NC_000007.14"))
+        command._insert_transcripts(r, "0.2.39", "RefSeq", cls._refseqgene_gz())
+
     def setUp(self):
         from cdot_json.management.commands.import_transcript_json import Command
         cache.clear()
         self.redis = fakeredis.FakeStrictRedis()
-        command = Command()
-        command._insert_transcripts(self.redis, "0.2.39", "RefSeq", self._gz("GRCh37", "NC_000007.13"))
-        command._insert_transcripts(self.redis, "0.2.39", "RefSeq", self._gz("GRCh38", "NC_000007.14"))
+        self.load(Command(), self.redis)
         self.redis.set("cdot_data_version", "0.2.39")
         patcher = mock.patch("cdot_rest.views._get_redis", return_value=self.redis)
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def test_ng_alignment_on_first_build(self):
+        data = self.client.get(reverse("transcript", args=["NM_015068.3"])).json()
+        self.assertEqual(data["genome_builds"]["GRCh37"]["alt_alignments"], {self.NG: self.NG_ALIGNMENTS})
+        self.assertNotIn("alt_alignments", data["genome_builds"]["GRCh38"])
+        self.assertEqual(int(self.redis.get("refseq_count")), 1)
+        self.assertIsNone(self.redis.get("NM_999999.1"))  # Not in the RefSeq files, skipped
+
+    def test_latest_loads_refseqgene_file(self):
+        from cdot_json.management.commands.import_transcript_json import Command
+        module = "cdot_json.management.commands.import_transcript_json"
+        files = {"cdot-0.2.39.refseq.GRCh37.json.gz": self._refseq_gz("GRCh37", "NC_000007.13"),
+                 "cdot-0.2.39.refseq.GRCh38.json.gz": self._refseq_gz("GRCh38", "NC_000007.14"),
+                 "cdot-0.2.39.refseqgene.json.gz": self._refseqgene_gz()}
+        r = fakeredis.FakeStrictRedis(server=fakeredis.FakeServer())
+        with mock.patch(f"{module}.get_latest_combo_file_urls", return_value=list(files)[:2]), \
+                mock.patch(f"{module}.get_latest_refseqgene_file_url", return_value=list(files)[2]), \
+                mock.patch(f"{module}.Command._download", side_effect=lambda url: contextlib.nullcontext(files[url])):
+            Command()._load(r, "latest", {}, "0.2.39", {})
+        for key in ["NM_015068.3", f"refseqgene:{self.NG}", "lrg_refseqgene:LRG_1097", self.NG]:
+            self.assertEqual(r.get(key), self.redis.get(key), key)
 
     def test_lrg_transcript(self):
         response = self.client.get(reverse("transcript", args=["LRG_1097t3"]))
@@ -589,6 +624,7 @@ class RefSeqGeneTests(SimpleTestCase):
             data = response.json()
             self.assertEqual((data["accession"], data["lrg"]), (self.NG, "LRG_1097"))
             self.assertEqual(set(data["genome_builds"]), {"GRCh37", "GRCh38"})
+            self.assertNotIn("transcripts", data)
         for accession in ["NG_999999.1", "LRG_1", "NM_015068.3"]:
             self.assertEqual(self.client.get(reverse("refseqgene", args=[accession])).status_code, 404)
 

@@ -70,6 +70,9 @@ CSRF-exempt, capped at `MAX_BATCH_SIZE` ids.
   per-build files, so `genome_builds` are merged (`_merge_genome_builds`), counts only count
   accessions new to Redis (idempotent re-import), and interval trees are unioned. Use `--clear`
   (`flushdb`) when upgrading releases to avoid stale accessions.
+- RefSeqGene (`NG_`) alignments come from the release's separate RefSeqGene file
+  (`refseqgene.transcripts`). `_insert_refseqgene` puts them in `alt_alignments` of each stored
+  transcript's first build (where the cdot client looks), so it must run after the RefSeq files.
 - `--staging-db N` (latest only) loads into a spare db, sanity checks counts against live, then
   `SWAPDB`s it live and flushes the old copy. No downtime but needs RAM for two copies.
 

@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import gzip
 import ijson
 import json
@@ -7,12 +8,14 @@ import re
 import requests
 import pickle
 import tempfile
+from intervaltree import IntervalTree
 from redis import Redis
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
-from cdot import get_data_schema_int
-from cdot.data_release import get_latest_combo_file_urls, get_latest_data_version_and_release
+from cdot import get_data_schema_int, models
+from cdot.data_release import get_latest_combo_file_urls, get_latest_data_version_and_release, \
+    get_latest_refseqgene_file_url
 from cdot.hgvs.dataproviders import LocalDataProvider
 
 
@@ -31,7 +34,8 @@ class Command(BaseCommand):
         annotation_help = "One of " + Command.VALID_ANNOTATION_CONSORTIUMS
         parser_file.add_argument('--annotation-consortium', required=True, help=annotation_help)
         parser_file.add_argument('--cdot-data-version', required=True, help="Need to specify as using iterator to pull out json")
-        parser_file.add_argument('filename', help="cdot json.gz file")
+        parser_file.add_argument('filename', help="cdot json.gz file. Load a RefSeqGene file (eg "
+                                                  "cdot-0.2.39.refseqgene.json.gz) after the RefSeq files")
         # No extra params - handles automatically
         parser_latest = subparsers.add_parser("latest", help="Automatically retrieve latest from cdot GitHub")
         parser_latest.add_argument('--force', action='store_true',
@@ -112,21 +116,35 @@ class Command(BaseCommand):
                 if m := pattern.match(filename):
                     annotation_consortium = m.group(1)
                     logging.info("Downloading annotation_consortium=%s, url=%s", annotation_consortium, browser_url)
-                    # Stream the (compressed) file to a temp file on disk rather than holding it
-                    # (and a BytesIO copy) in RAM - it's read twice (transcripts then genes) so it
-                    # needs to be seekable, but it doesn't need to live in memory.
-                    with tempfile.NamedTemporaryFile(suffix=".json.gz") as tmp:
-                        with requests.get(browser_url, timeout=60, stream=True) as response:
-                            response.raise_for_status()
-                            for chunk in response.iter_content(chunk_size=1 << 20):
-                                tmp.write(chunk)
-                        tmp.flush()
-                        tmp.seek(0)
-                        with gzip.GzipFile(fileobj=tmp) as cdot_json_file:
-                            self._insert_transcripts(r, cdot_data_version, annotation_consortium, cdot_json_file)
+                    with self._download(browser_url) as cdot_json_file:
+                        self._insert_transcripts(r, cdot_data_version, annotation_consortium, cdot_json_file)
+
+            # NG_ alignments are merged into the RefSeq transcripts, so must be loaded after them
+            if refseqgene_url := get_latest_refseqgene_file_url():
+                logging.info("Downloading RefSeqGene url=%s", refseqgene_url)
+                with self._download(refseqgene_url) as cdot_json_file:
+                    self._insert_refseqgene(r, cdot_json_file)
+            else:
+                logging.warning("cdot data release %s has no RefSeqGene file", cdot_data_version)
 
             # Record which cdot data release this came from, so we can display it on the front page (issue #11)
             self._store_release(r, cdot_data_version, release)
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _download(url):
+        """ Stream the (compressed) file to a temp file on disk rather than holding it (and a BytesIO
+            copy) in RAM - it's read more than once so it needs to be seekable, but it doesn't need to
+            live in memory. Yields the opened gzip file. """
+        with tempfile.NamedTemporaryFile(suffix=".json.gz") as tmp:
+            with requests.get(url, timeout=60, stream=True) as response:
+                response.raise_for_status()
+                for chunk in response.iter_content(chunk_size=1 << 20):
+                    tmp.write(chunk)
+            tmp.flush()
+            tmp.seek(0)
+            with gzip.GzipFile(fileobj=tmp) as cdot_json_file:
+                yield cdot_json_file
 
     @staticmethod
     def _swap_staging_live(live_redis: Redis, staging_redis: Redis, live_db, staging_db):
@@ -182,11 +200,14 @@ class Command(BaseCommand):
 
 
     def _insert_refseqgene(self, r: Redis, cdot_json_file):
-        """ RefSeqGenes (NG_) and LRG -> NG_ index. Each per-build file has its own build's
-            placements, so merge genome_builds. Data without 'refseqgene' has nothing to add. """
+        """ RefSeqGenes (NG_) and LRG -> NG_ index. Merge genome_builds, as data with 'refseqgene' in
+            the per-build files has each build's placements there. Data without 'refseqgene' has nothing
+            to add. The RefSeqGene file's transcript alignments are merged into the stored transcripts. """
         logging.info("Adding RefSeqGenes")
         cdot_json_file.seek(0)
         for accession, refseqgene in ijson.kvitems(cdot_json_file, 'refseqgene', use_float=True):
+            if transcripts := refseqgene.pop("transcripts", None):
+                self._insert_refseqgene_alignments(r, accession, transcripts)
             key = f"refseqgene:{accession}"
             refseqgene_json = json.dumps(refseqgene)
             if existing_json := r.get(key):
@@ -194,6 +215,31 @@ class Command(BaseCommand):
             r.set(key, refseqgene_json)
             if lrg := refseqgene.get("lrg"):
                 r.set(f"lrg_refseqgene:{lrg}", accession)
+
+    @staticmethod
+    def _insert_refseqgene_alignments(r: Redis, accession, alignments_by_transcript):
+        """ Put each transcript's alignments on the NG_ into alt_alignments of its first build, where
+            the cdot client looks for them, and add them to the NG_'s interval tree. Transcripts not
+            loaded are skipped. """
+        transcript_ids = list(alignments_by_transcript)
+        merged = {}
+        iv_tree = IntervalTree()
+        for transcript_id, transcript_json in zip(transcript_ids, r.mget(transcript_ids)):
+            if transcript_json is None:
+                continue
+            transcript = json.loads(transcript_json)
+            alignments = alignments_by_transcript[transcript_id]
+            build_data = next(iter(transcript["genome_builds"].values()))
+            build_data.setdefault("alt_alignments", {})[accession] = alignments
+            merged[transcript_id] = json.dumps(transcript)
+            for alignment in alignments:
+                tx_start, tx_end = models.get_span(alignment)
+                iv_tree[tx_start:tx_end] = transcript_id
+        if merged:
+            r.mset(merged)
+            if existing_iv_tree_pickle := r.get(accession):
+                iv_tree |= pickle.loads(existing_iv_tree_pickle)
+            r.set(accession, pickle.dumps(iv_tree))
 
     BATCH_SIZE = 10000
 
