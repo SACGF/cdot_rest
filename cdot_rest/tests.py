@@ -647,6 +647,14 @@ class RefSeqGeneTests(SimpleTestCase):
             [tx] = response.json()["results"]
             self.assertEqual((tx["tx_ac"], tx["alt_ac"]), ("NM_015068.3", contig))
 
+    def test_region_aln_method(self):
+        """ All cdot alignments are splign (RefSeq and Ensembl), anything else is a 400 """
+        response = self.client.get(reverse("transcripts_for_region", args=["NC_000007.14", "splign", 1500, 1600]))
+        self.assertEqual([tx["alt_aln_method"] for tx in response.json()["results"]], ["splign"])
+        response = self.client.get(reverse("transcripts_for_region", args=["NC_000007.14", "genebuild", 1500, 1600]))
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("splign", response.content.decode())
+
 
 class CapabilitiesViewTests(SimpleTestCase):
     def setUp(self):

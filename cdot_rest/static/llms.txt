@@ -69,8 +69,9 @@ curl https://cdotlib.org/transcripts/gene/BRCA2/mane/GRCh38
 curl 'https://cdotlib.org/transcripts/gene/BRCA2/mane/GRCh38?annotation_consortium=RefSeq'
 ```
 
-List transcripts overlapping a genomic region (`aln_method` is `splign` for RefSeq,
-`genebuild` for Ensembl). The contig can also be a RefSeqGene (`NG_011340.1`) or genomic LRG
+List transcripts overlapping a genomic region, RefSeq and Ensembl together. `aln_method` is always
+`splign` (every cdot alignment, Ensembl included, is stored as `splign`; any other value is a `400`).
+The contig can also be a RefSeqGene (`NG_011340.1`) or genomic LRG
 (`LRG_1097`), in its own coordinates:
 ```
 curl https://cdotlib.org/transcripts/region/NC_000021.8/splign/36160000/36261000

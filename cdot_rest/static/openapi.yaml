@@ -372,9 +372,12 @@ paths:
         - name: aln_method
           in: path
           required: true
-          description: Alignment method (e.g. `splign` for RefSeq, `genebuild` for Ensembl).
+          description: |
+            Alignment method. Always `splign`: every cdot alignment, RefSeq and Ensembl, is stored
+            as `splign`. Any other value is a `400`.
           schema:
             type: string
+            enum: [splign]
           example: splign
         - name: start
           in: path
@@ -399,6 +402,13 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TranscriptForRegionResults"
+        "400":
+          description: '`aln_method` was not `splign`.'
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: aln_method must be "splign" (used for all cdot alignments, RefSeq and Ensembl)
 
 components:
   responses:
