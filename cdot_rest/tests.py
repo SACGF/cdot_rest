@@ -52,6 +52,17 @@ class ApiDocsTests(SimpleTestCase):
         docs = (self.STATIC_DIR / "api-docs.html").read_text()
         self.assertIn("/static/openapi.yaml", docs)
 
+    def test_agent_skill_digests_match_files(self):
+        """ Agents reject a skill whose served bytes don't match its digest, so an edit to a SKILL.md
+            needs its digest in index.json updated """
+        import hashlib
+        skills_dir = self.STATIC_DIR / "agent-skills"
+        index = json.loads((skills_dir / "index.json").read_text())
+        for skill in index["skills"]:
+            path = skills_dir / skill["url"].removeprefix("/.well-known/agent-skills/")
+            digest = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+            self.assertEqual(skill["digest"], digest, f"{path.name} changed: set its digest in index.json")
+
 
 class TranscriptViewTests(SimpleTestCase):
     def setUp(self):
