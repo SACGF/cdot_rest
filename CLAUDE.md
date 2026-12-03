@@ -29,6 +29,10 @@ python3 manage.py import_transcript_json latest --clear --force   # reload the s
 python3 manage.py import_transcript_json cdot_json \
     --annotation-consortium=RefSeq --cdot-data-version=0.2.32 \
     cdot-0.2.32.refseq.GRCh38.json.gz [--clear]
+
+# Update the production server (as root on it): pull, uv install, check, collectstatic, restart gunicorn,
+# wait for /capabilities. Does not install config/ units or nginx.conf, it lists any that differ
+sudo bash /opt/cdot_rest/config/deploy.sh
 ```
 
 Dependencies are managed with [uv](https://docs.astral.sh/uv/); `requirements*.txt` are

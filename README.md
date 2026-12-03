@@ -160,21 +160,20 @@ Also install the [automatic updates](#automatic-updates) timer.
 ## Updating a deployed server
 
 ```bash
-sudo su cdot
-cd /opt/cdot_rest
-source .venv/bin/activate
-git pull
-uv pip install -r requirements.txt
-# nginx serves static files (and llms.txt, robots.txt etc) from cdot_rest/sitestatic
-python3 manage.py collectstatic --noinput
-exit
-
-# As root
-systemctl reload gunicorn
+sudo bash /opt/cdot_rest/config/deploy.sh
 ```
 
-If `config/` has changed, copy the changed files into place (`/lib/systemd/system` for the systemd
-units, then `systemctl daemon-reload`; nginx config then `nginx -t && systemctl reload nginx`).
+As root, it runs everything in the checkout as the `cdot` user: pulls `main`, installs `requirements.txt`
+with uv, runs `manage.py check` and `collectstatic` (nginx serves static files, and llms.txt, robots.txt
+etc, from `cdot_rest/sitestatic`), restarts gunicorn and waits for `/capabilities` to answer. Each deploy
+is logged to `/var/lib/cdot_rest/deploys.log`.
+
+It does not install the systemd units or the nginx config, as the server's copies are edited by hand
+and by Certbot. It lists any that differ from `config/`: merge those by hand (`/lib/systemd/system`
+for the units, then `systemctl daemon-reload`; nginx then `nginx -t && systemctl reload nginx`).
+
+When the cdot version changes it prints how to reload the data, needed when the loaded release
+needs the new client (see [Automatic updates](#automatic-updates)).
 
 ## Development
 
