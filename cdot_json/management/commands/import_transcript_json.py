@@ -197,12 +197,12 @@ class Command(BaseCommand):
 
     BATCH_SIZE = 10000
 
-    def _flush_transcripts(self, r: Redis, batch):
-        """ Write a batch of {accession: transcript_json} to Redis, merging genome_builds with
-            any existing copy. The same accession can appear in multiple per-build files (eg RefSeq
-            NM_x.y is in both the GRCh37 and GRCh38 files, each with only its own build) - merge
-            rather than overwrite, so we don't lose alignments. Returns the number of accessions
-            new to Redis (so counts stay idempotent across re-imports). """
+    def _flush_merged(self, r: Redis, batch):
+        """ Write a batch of {key: json} (transcripts or genes) to Redis, merging genome_builds
+            with any existing copy. The same accession/gene appears in multiple per-build files
+            (eg RefSeq NM_x.y is in both the GRCh37 and GRCh38 files, each with only its own
+            build) - merge rather than overwrite, so we don't lose alignments. Returns the number
+            of keys new to Redis (so counts stay idempotent across re-imports). """
         accessions = list(batch)
         existing = r.mget(accessions)
         merged = {}
@@ -238,13 +238,13 @@ class Command(BaseCommand):
                     if lrg := transcript.get("lrg"):
                         lrg_transcripts[f"lrg_transcript:{lrg}"] = transcript_id
                     if len(batch) >= self.BATCH_SIZE:
-                        new_accessions += self._flush_transcripts(r, batch)
+                        new_accessions += self._flush_merged(r, batch)
                         batch.clear()
                     yield transcript_id, transcript
 
             tx_by_gene, tx_intervals = LocalDataProvider._get_tx_by_gene_and_intervals(transcripts_iter())
             if batch:  # final partial batch
-                new_accessions += self._flush_transcripts(r, batch)
+                new_accessions += self._flush_merged(r, batch)
                 batch.clear()
 
             # Store eg "refseq_count" or "ensembl_count" - accumulate across per-build files
@@ -253,15 +253,16 @@ class Command(BaseCommand):
 
             logging.info("Adding gene data")
             cdot_json_file.seek(0)
+            # Genes have per-build genome_builds too - merge, or the last file loaded wins
             genes_data = {}
             for gene_id, gene in ijson.kvitems(cdot_json_file, 'genes', use_float=True):
                 if gene_symbol := gene["gene_symbol"]:
                     genes_data[gene_symbol] = json.dumps(gene)
                     if len(genes_data) >= self.BATCH_SIZE:
-                        r.mset(genes_data)
+                        self._flush_merged(r, genes_data)
                         genes_data.clear()
             if genes_data:
-                r.mset(genes_data)
+                self._flush_merged(r, genes_data)
             del genes_data
 
             logging.info("Adding transcripts for gene names")
