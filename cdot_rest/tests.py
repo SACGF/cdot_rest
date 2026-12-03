@@ -264,8 +264,10 @@ class ImportTranscriptsCommandTests(SimpleTestCase):
         }
 
     @classmethod
-    def _gz(cls, transcripts):
-        payload = {"transcripts": transcripts, "genes": {"BRCA2": {"gene_symbol": "BRCA2"}}}
+    def _gz(cls, transcripts, genes=None):
+        if genes is None:
+            genes = {"BRCA2": {"gene_symbol": "BRCA2"}}
+        payload = {"transcripts": transcripts, "genes": genes}
         buf = io.BytesIO()
         with gzip.GzipFile(fileobj=buf, mode="wb") as f:
             f.write(json.dumps(payload).encode())
@@ -292,6 +294,17 @@ class ImportTranscriptsCommandTests(SimpleTestCase):
         self.assertEqual(set(merged["genome_builds"]), {"GRCh37", "GRCh38"})
         # Count is unique accessions across builds, not the sum of per-file rows
         self.assertEqual(int(self.redis.get("refseq_count")), 2)
+
+    def test_gene_genome_builds_merge_across_per_build_files(self):
+        # Previously genes were overwritten, so only the last loaded build (T2T) survived
+        def gene(build):
+            return {"2624": {"gene_symbol": "GATA2",
+                             "genome_builds": {build: [{"contig": "3", "start": 1, "stop": 2}]}}}
+        for build in ("GRCh37", "GRCh38", "T2T-CHM13v2.0"):
+            self.command._insert_transcripts(self.redis, "0.2.38", "RefSeq",
+                                             self._gz({}, genes=gene(build)))
+        merged = json.loads(self.redis.get("GATA2"))
+        self.assertEqual(set(merged["genome_builds"]), {"GRCh37", "GRCh38", "T2T-CHM13v2.0"})
 
     def test_reimport_is_idempotent_for_count(self):
         grch38 = self._gz({"NM_000059.3": self._tx("NM_000059.3", "GRCh38")})
