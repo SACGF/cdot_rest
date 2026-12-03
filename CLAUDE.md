@@ -18,7 +18,8 @@ nginx terminates TLS and proxies to it.
 ```bash
 source .venv/bin/activate                      # uv-managed venv
 
-# Tests (no DB, no live Redis - uses fakeredis + Django SimpleTestCase)
+# Tests (no DB, no live Redis - uses fakeredis + Django SimpleTestCase). CI runs them on every push and PR
+# (.github/workflows/tests.yml)
 python3 manage.py test
 python3 manage.py test cdot_rest.tests.BatchTranscriptsViewTests             # one class
 python3 manage.py test cdot_rest.tests.BatchTranscriptsViewTests.test_mixed_batch  # one test
