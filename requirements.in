@@ -2,5 +2,5 @@ Django
 gunicorn
 redis
 ijson
-# >= 0.2.39: LRG and RefSeqGene (NG_) region queries
-cdot>=0.2.39
+# >= 0.2.40: the separate RefSeqGene (NG_) file from data 0.2.39
+cdot>=0.2.40
