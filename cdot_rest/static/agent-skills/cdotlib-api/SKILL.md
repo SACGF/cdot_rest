@@ -55,7 +55,8 @@ curl https://cdotlib.org/gene/BRCA2
 ```
 
 ### Find transcripts overlapping a genomic region
-`aln_method` is `splign` for RefSeq, `genebuild` for Ensembl:
+Returns RefSeq and Ensembl transcripts together. `aln_method` is always `splign` (every cdot
+alignment, Ensembl included, is stored as `splign`; any other value is a `400`):
 ```
 curl https://cdotlib.org/transcripts/region/NC_000021.8/splign/36160000/36261000
 ```

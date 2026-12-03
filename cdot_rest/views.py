@@ -277,6 +277,11 @@ def mane_transcripts_for_gene(request, gene_symbol, genome_build):
 @require_data_loaded
 @cache_page(DAY_SECONDS)
 def transcripts_for_region(request, contig, aln_method, start, end):
+    """ All cdot alignments (RefSeq and Ensembl) are splign. The provider returns [] for any other
+        method (as UTA does), which over HTTP looks like "no transcripts here", so say why instead. """
+    if aln_method != RedisDataProvider.NCBI_ALN_METHOD:
+        return HttpResponseBadRequest(
+            f'aln_method must be "{RedisDataProvider.NCBI_ALN_METHOD}" (used for all cdot alignments, RefSeq and Ensembl)')
     rdp = RedisDataProvider(_get_redis())
     data = {"results": rdp.get_tx_for_region(contig, aln_method, start, end)}
     return JsonResponse(data)
