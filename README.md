@@ -93,6 +93,10 @@ Without `--no-block`, `systemctl start` waits until the load has finished.
 The job fails (shows in `systemctl --failed`) if a newer data release needs a newer cdot client
 (a data schema change). Upgrade cdot on the server to pick it up.
 
+The `load latest data` GitHub workflow loads the latest release into a Redis container every 4
+hours (when it has not loaded it before) and on pull requests that change the loader, so a release
+the loader cannot read usually fails there, with an email from GitHub, before the server tries it.
+
 To copy files onto the server first:
 
 ```bash
