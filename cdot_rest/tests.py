@@ -576,6 +576,54 @@ class BatchTranscriptsViewTests(SimpleTestCase):
         self.assertEqual(response.status_code, 400)
 
 
+class GenesForRegionViewTests(SimpleTestCase):
+    def setUp(self):
+        from cdot_json.management.commands.import_transcript_json import Command
+        cache.clear()
+        self.redis = fakeredis.FakeStrictRedis()
+        patcher = mock.patch("cdot_rest.views._get_redis", return_value=self.redis)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.redis.set("cdot_data_version", "0.2.40")
+        # A gene is in each per-build file, and RUNX1 is in an Ensembl file with other extents
+        files = [
+            ("RefSeq", {"2624": self._gene("GATA2", "GRCh37", "NC_000003.11", 1000, 2000)}),
+            ("RefSeq", {"2624": self._gene("GATA2", "GRCh38", "NC_000003.12", 5000, 6000),
+                        "861": self._gene("RUNX1", "GRCh38", "NC_000003.12", 5500, 7000)}),
+            ("Ensembl", {"ENSG1": self._gene("RUNX1", "GRCh38", "NC_000003.12", 6500, 7000)}),
+        ]
+        for annotation_consortium, genes in files:
+            Command()._insert_transcripts(self.redis, "0.2.40", annotation_consortium,
+                                          ImportTranscriptsCommandTests._gz({}, genes=genes))
+
+    @staticmethod
+    def _gene(symbol, build, contig, start, stop):
+        return {"gene_symbol": symbol,
+                "genome_builds": {build: [{"contig": contig, "start": start, "stop": stop, "strand": "-"}]}}
+
+    def _genes(self, contig, start, end):
+        response = self.client.get(reverse("genes_for_region", args=[contig, start, end]))
+        self.assertEqual(response.status_code, 200)
+        return response.json()["results"]
+
+    def test_genes_for_region(self):
+        self.assertEqual(self._genes("NC_000003.12", 5900, 6600), [
+            {"gene_symbol": "GATA2", "genome_build": "GRCh38", "contig": "NC_000003.12", "start": 5000,
+             "stop": 6000, "strand": "-"},
+            {"gene_symbol": "RUNX1", "genome_build": "GRCh38", "contig": "NC_000003.12", "start": 6500,
+             "stop": 7000, "strand": "-"},
+        ])
+        # The GRCh37 contig has only its own placement
+        self.assertEqual([g["start"] for g in self._genes("NC_000003.11", 0, 10000)], [1000])
+        # stop is exclusive, and RUNX1 was replaced by a record that starts at 6500
+        self.assertEqual(self._genes("NC_000003.12", 6000, 6400), [])
+
+    def test_unknown_contig(self):
+        response = self.client.get(reverse("genes_for_region", args=["chr3", 5000, 6000]))
+        self.assertEqual(response.status_code, 404)
+        self.assertIn("chr3", response.content.decode())
+
+
 class RefSeqGeneTests(SimpleTestCase):
     """ LRG transcripts and RefSeqGene (NG_) data, imported then served (issues #22, #25). The NG_
         alignments are in a separate RefSeqGene file, merged into the RefSeq transcripts on load """
@@ -701,7 +749,7 @@ class CapabilitiesViewTests(SimpleTestCase):
     def test_capabilities(self):
         # Answered while loading
         data = self.client.get(reverse("capabilities")).json()
-        self.assertEqual(data, {"features": ["lrg"], "data_version": None})
+        self.assertEqual(data, {"features": ["lrg", "genes_region"], "data_version": None})
         # Not cached
         self.redis.set("cdot_data_version", "0.2.38")
         self.assertEqual(self.client.get(reverse("capabilities")).json()["data_version"], "0.2.38")

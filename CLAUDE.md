@@ -54,6 +54,7 @@ the views) is the contract that ties the two halves together:
 - `refseqgene:<NG_accession>` → JSON RefSeqGene record (`genome_builds` merged across files)
 - `lrg_refseqgene:<LRG_1>` → RefSeqGene (NG_) accession of an LRG
 - `<contig>` → pickled interval tree (region queries)
+- `genes:<contig>` → pickled interval tree of gene symbols (`/genes/region`)
 - `refseq_count` / `ensembl_count`, `cdot_data_version`, `cdot_release_url` → front-page metadata
 
 **`cdot_rest/views.py`** — plain Django function views, no DRF. Two access styles:

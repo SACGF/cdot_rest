@@ -8,6 +8,7 @@ import re
 import requests
 import pickle
 import tempfile
+from collections import defaultdict
 from intervaltree import IntervalTree
 from redis import Redis
 
@@ -324,15 +325,23 @@ class Command(BaseCommand):
             cdot_json_file.seek(0)
             # Genes have per-build genome_builds too - merge, or the last file loaded wins
             genes_data = {}
+            gene_intervals = defaultdict(IntervalTree)  # contig -> gene symbols
             for gene_id, gene in ijson.kvitems(cdot_json_file, 'genes', use_float=True):
                 if gene_symbol := gene["gene_symbol"]:
                     genes_data[gene_symbol] = json.dumps(gene)
+                    for placements in (gene.get("genome_builds") or {}).values():
+                        for placement in placements:
+                            gene_intervals[placement["contig"]][placement["start"]:placement["stop"]] = gene_symbol
                     if len(genes_data) >= self.BATCH_SIZE:
                         self._flush_merged(r, genes_data, merge=self._merge_gene)
                         genes_data.clear()
             if genes_data:
                 self._flush_merged(r, genes_data, merge=self._merge_gene)
             del genes_data
+
+            logging.info("Adding gene interval trees")
+            self._store_interval_trees(r, {f"genes:{contig}": iv_tree for contig, iv_tree in gene_intervals.items()})
+            del gene_intervals
 
             logging.info("Adding transcripts for gene names")
             for gene_name, transcript_set in tx_by_gene.items():
@@ -348,10 +357,12 @@ class Command(BaseCommand):
             self._insert_refseqgene(r, cdot_json_file)
 
             logging.info("Adding transcript interval trees")
-            for contig, iv_tree in tx_intervals.items():
-                # Will need to combine interval trees from different imports
-                if existing_iv_tree_pickle := r.get(contig):
-                    existing_iv_tree = pickle.loads(existing_iv_tree_pickle)
-                    iv_tree = iv_tree | existing_iv_tree
-                iv_tree_pickle = pickle.dumps(iv_tree)
-                r.set(contig, iv_tree_pickle)
+            self._store_interval_trees(r, tx_intervals)
+
+    @staticmethod
+    def _store_interval_trees(r: Redis, interval_trees_by_key):
+        """ Combined with the tree already stored under the key, from other imports """
+        for key, iv_tree in interval_trees_by_key.items():
+            if existing_iv_tree_pickle := r.get(key):
+                iv_tree = iv_tree | pickle.loads(existing_iv_tree_pickle)
+            r.set(key, pickle.dumps(iv_tree))

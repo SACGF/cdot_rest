@@ -12,6 +12,7 @@ urlpatterns = [
     path('transcript/<transcript_version>', views.transcript, name='transcript'),
     path('transcripts', views.transcripts, name='transcripts'),
     path('gene/<gene_symbol>', views.gene, name='gene'),
+    path('genes/region/<contig>/<int:start>/<int:end>', views.genes_for_region, name='genes_for_region'),
     path('refseqgene/<accession>', views.refseqgene, name='refseqgene'),
     path('transcripts/gene/<gene_symbol>', views.transcripts_for_gene,
          name='transcripts_for_gene'),

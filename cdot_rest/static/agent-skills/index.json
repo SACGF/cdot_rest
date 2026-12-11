@@ -6,7 +6,7 @@
       "type": "skill-md",
       "description": "Resolve HGVS variants and look up RefSeq/Ensembl transcript and gene data via the free cdotlib.org REST API - transcript coordinates, MANE/canonical selection, gene-to-transcript mapping, region queries and historical versions across GRCh37, GRCh38 and T2T-CHM13v2.0.",
       "url": "/.well-known/agent-skills/cdotlib-api/SKILL.md",
-      "digest": "sha256:4fd833de525378da1d17b37384d5e93511a65367698da50dba5870a5410f8242"
+      "digest": "sha256:a14ae6cdb9f8d93ab3f731812f88c6a3da2e6675f316a093d90e23a1f6799135"
     }
   ]
 }

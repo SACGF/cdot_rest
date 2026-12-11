@@ -58,7 +58,7 @@ paths:
       description: |
         Lets a client check what a server supports before relying on it. `features` lists what the
         server code supports; names are only ever added. Some features also need a data release:
-        `lrg` needs `data_version` 0.2.38 or later. `data_version` is `null` while data is loading.
+        `lrg` needs `data_version` 0.2.38 or later, `genes_region` 0.2.37. `data_version` is `null` while data is loading.
         This endpoint is not cached and still answers while data is loading.
       responses:
         "200":
@@ -75,11 +75,12 @@ paths:
                     description: |
                       Features of this server. `lrg`: LRG transcripts in `/transcript` and
                       `/transcripts`, `/refseqgene`, and NG_/LRG contigs in region queries.
+                      `genes_region`: `/genes/region`.
                   data_version:
                     type: [string, "null"]
                     description: cdot data release loaded, `null` while loading.
               example:
-                features: [lrg]
+                features: [lrg, genes_region]
                 data_version: 0.2.38
 
   /transcript/{transcript_version}:
@@ -202,6 +203,53 @@ paths:
                 $ref: "#/components/schemas/Gene"
         "404":
           $ref: "#/components/responses/NotFound"
+
+  /genes/region/{contig}/{start}/{end}:
+    get:
+      tags: [Genes]
+      operationId: getGenesForRegion
+      summary: List genes overlapping a genomic region
+      description: |
+        Where each gene overlapping the region is on the contig, RefSeq and Ensembl genes together
+        (one record per gene symbol). Needs the `genes_region` feature and data 0.2.37 or later.
+      parameters:
+        - name: contig
+          in: path
+          required: true
+          description: Contig / chromosome accession.
+          schema:
+            type: string
+          example: NC_000003.12
+        - name: start
+          in: path
+          required: true
+          description: Region start (genomic coordinate, 0-based).
+          schema:
+            type: integer
+          example: 128479000
+        - name: end
+          in: path
+          required: true
+          description: Region end (genomic coordinate, 0-based).
+          schema:
+            type: integer
+          example: 128494000
+      responses:
+        "503":
+          $ref: "#/components/responses/DataLoading"
+        "200":
+          description: Genes overlapping the region.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GeneForRegionResults"
+        "404":
+          description: The contig is not in the data. Contigs are RefSeq accessions (`NC_000003.12`), not `chr3` or `3`.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: Contig "chr3" not found. Contigs are RefSeq accessions, eg NC_000003.12 (not chr3 or 3)
 
   /refseqgene/{accession}:
     get:
@@ -622,6 +670,41 @@ components:
           - [NM_000059.4, ["MANE Select", "RefSeq Select"]]
           - [ENST00000380152.8, [MANE_Select, basic]]
           - [NM_000059.3, []]
+
+    GeneForRegionResults:
+      type: object
+      description: |
+        Where each gene overlapping the region is on the contig: the entries of the gene records'
+        `genome_builds`, with the gene symbol and the build. Use `/gene/{gene_symbol}` for the rest.
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              gene_symbol:
+                type: string
+              genome_build:
+                type: string
+              contig:
+                type: string
+              start:
+                type: integer
+                description: Genomic start (0-based).
+              stop:
+                type: integer
+                description: Genomic end (0-based and exclusive).
+              strand:
+                type: string
+                description: '`+` or `-`.'
+      example:
+        results:
+          - gene_symbol: GATA2
+            genome_build: GRCh38
+            contig: NC_000003.12
+            start: 128479421
+            stop: 128493201
+            strand: "-"
 
     TranscriptForRegionResults:
       type: object
