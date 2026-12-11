@@ -18,6 +18,19 @@ Base URL: `https://cdotlib.org`
 - A **gene symbol** is e.g. `BRCA2`.
 - Genome builds are exactly: `GRCh37`, `GRCh38`, `T2T-CHM13v2.0`.
 
+## Coordinates
+
+Genomic coordinates are 0-based with an exclusive end, the convention of BED and Python
+slices, and not the 1-based inclusive one of GTF/GFF, NCBI, Ensembl and HGVS. This covers gene,
+transcript and RefSeqGene `start`/`stop`, `cds_start`/`cds_end` of a genome build, and the first 2
+numbers of each exon. Add 1 to a start for the 1-based range: `start` 128479421, `stop` 128493201
+is `128479422..128493201` at NCBI. Region query `start`/`end` and the `start_i`/`end_i` in its
+results are 0-based too.
+
+Transcript positions: the 4th and 5th numbers of an exon (where it is in the transcript) are
+1-based inclusive. `start_codon`/`stop_codon` are 0-based with an exclusive end, so the CDS starts
+at transcript base `start_codon + 1`.
+
 ## Endpoints
 
 What this server supports (`features`, eg `lrg`) and the data release loaded (`data_version`, `null` while loading). LRG support needs `lrg` and data 0.2.38 or later:
@@ -78,6 +91,7 @@ curl 'https://cdotlib.org/transcripts/gene/BRCA2/mane/GRCh38?annotation_consorti
 
 List transcripts overlapping a genomic region, RefSeq and Ensembl together. `aln_method` is always
 `splign` (every cdot alignment, Ensembl included, is stored as `splign`; any other value is a `400`).
+The contig is a RefSeq accession (`NC_000003.12`, not `chr3` or `3`); one that is not in the data is a `404`.
 The contig can also be a RefSeqGene (`NG_011340.1`) or genomic LRG
 (`LRG_1097`), in its own coordinates:
 ```

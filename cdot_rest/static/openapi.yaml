@@ -14,6 +14,18 @@ info:
     RefSeq/Ensembl accessions contain no internal `.`, so the presence of a `.` is what marks an
     explicit version. Versionless lookups expand to *all* stored versions of that accession.
 
+    ### Coordinates
+    Genomic coordinates are 0-based with an exclusive end, the convention of BED and Python
+    slices, and not the 1-based inclusive one of GTF/GFF, NCBI, Ensembl and HGVS. This covers gene,
+    transcript and RefSeqGene `start`/`stop`, `cds_start`/`cds_end` of a genome build, and the first 2
+    numbers of each exon. Add 1 to a start for the 1-based range: `start` 128479421, `stop` 128493201
+    is `128479422..128493201` at NCBI. Region query `start`/`end` and the `start_i`/`end_i` in its
+    results are 0-based too.
+
+    Transcript positions: the 4th and 5th numbers of an exon (where it is in the transcript) are
+    1-based inclusive. `start_codon`/`stop_codon` are 0-based with an exclusive end, so the CDS starts
+    at transcript base `start_codon + 1`.
+
     ### LRG
     An LRG transcript name (`LRG_1097t3`) can be used wherever a transcript accession can. It
     returns its RefSeq transcript, whose `id` stays the RefSeq accession. A genomic LRG
@@ -430,14 +442,14 @@ paths:
         - name: start
           in: path
           required: true
-          description: Region start (genomic coordinate).
+          description: Region start (genomic coordinate, 0-based).
           schema:
             type: integer
           example: 36160000
         - name: end
           in: path
           required: true
-          description: Region end (genomic coordinate).
+          description: Region end (genomic coordinate, 0-based).
           schema:
             type: integer
           example: 36261000
@@ -457,6 +469,13 @@ paths:
               schema:
                 type: string
               example: aln_method must be "splign" (used for all cdot alignments, RefSeq and Ensembl)
+        "404":
+          description: The contig is not in the data. Contigs are RefSeq accessions (`NC_000003.12`), not `chr3` or `3`.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: Contig "chr3" not found. Contigs are RefSeq accessions, eg NC_000003.12 (not chr3 or 3)
 
 components:
   responses:
@@ -507,14 +526,18 @@ components:
           description: Associated protein accession, if any.
         start_codon:
           type: integer
+          description: CDS start in the transcript, 0-based (the CDS starts at base `start_codon + 1`).
         stop_codon:
           type: integer
+          description: CDS end in the transcript, 0-based and exclusive.
         genome_builds:
           type: object
           description: |
             Per-build alignment data, keyed by build name (`GRCh37`, `GRCh38`, `T2T-CHM13v2.0`).
             Each entry holds the contig, strand, CDS bounds and exon structure. Each exon is
-            `[genomic_start, genomic_end, exon_number, cds_start, cds_end, gap]`.
+            `[genomic_start, genomic_end, exon_number, cds_start, cds_end, gap]`: the genomic
+            pair is 0-based with an exclusive end, and `cds_start`/`cds_end` are the exon's 1-based
+            inclusive positions in the transcript.
           additionalProperties:
             type: object
       example:
@@ -548,7 +571,7 @@ components:
           type: object
           description: |
             Placements on each genome build, keyed by build name. Each is a list of
-            `{contig, start, stop, strand}`, plus `gap` (a CIGAR-like string) when the NG_ does not
+            `{contig, start, stop, strand}` (0-based `start`, exclusive `stop`), plus `gap` (a CIGAR-like string) when the NG_ does not
             match the genome exactly.
           additionalProperties:
             type: array
@@ -604,10 +627,10 @@ components:
                 description: Gene symbol.
               cds_start_i:
                 type: integer
-                description: CDS start (transcript coordinate).
+                description: CDS start (transcript coordinate, 0-based).
               cds_end_i:
                 type: integer
-                description: CDS end (transcript coordinate).
+                description: CDS end (transcript coordinate, 0-based and exclusive).
       example:
         results:
           - hgnc: BRCA2
@@ -708,10 +731,10 @@ components:
                 description: Strand (1 or -1).
               start_i:
                 type: integer
-                description: Alignment start (genomic coordinate).
+                description: Alignment start (genomic coordinate, 0-based).
               end_i:
                 type: integer
-                description: Alignment end (genomic coordinate).
+                description: Alignment end (genomic coordinate, 0-based and exclusive).
       example:
         results:
           - alt_ac: NC_000021.8
