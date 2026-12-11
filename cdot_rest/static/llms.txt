@@ -44,6 +44,13 @@ Get a gene record by symbol:
 curl https://cdotlib.org/gene/BRCA2
 ```
 
+List the genes overlapping a genomic region (`/genes/region/<contig>/<start>/<end>`): where each is
+on the contig (`gene_symbol`, `genome_build`, `contig`, `start`, `stop`, `strand`), RefSeq and
+Ensembl together. The contig is a RefSeq accession; one that is not in the data is a `404`:
+```
+curl https://cdotlib.org/genes/region/NC_000003.12/128479000/128494000
+```
+
 List all transcripts for a gene:
 ```
 curl https://cdotlib.org/transcripts/gene/BRCA2

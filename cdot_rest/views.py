@@ -1,9 +1,10 @@
 import json
+import pickle
 from functools import wraps
 
 import redis
 from django.conf import settings
-from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
+from django.http import Http404, HttpResponse, HttpResponseBadRequest, HttpResponseNotFound, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.cache import cache_page
 from django.views.decorators.csrf import csrf_exempt
@@ -20,6 +21,7 @@ DAY_SECONDS = HOUR_SECONDS * 24
 # the client checks against the capabilities' data_version.
 API_FEATURES = (
     "lrg",  # LRG transcripts in /transcript and /transcripts, /refseqgene, NG_/LRG region queries
+    "genes_region",  # /genes/region
 )
 
 # Cap on how many ids a single batch request may ask for (after versionless expansion the
@@ -132,6 +134,27 @@ def gene(request, gene_symbol):
         raise Http404(gene_symbol + " not found")
 
     return HttpResponse(data, content_type='application/json')
+
+
+@require_data_loaded
+@cache_page(DAY_SECONDS)
+def genes_for_region(request, contig, start, end):
+    """ Where each gene overlapping the region is on the contig. The region is as in transcripts_for_region """
+    r = _get_redis()
+    if (iv_tree_pickle := r.get(f"genes:{contig}")) is None:
+        return HttpResponseNotFound(
+            f'Contig "{contig}" not found. Contigs are RefSeq accessions, eg NC_000003.12 (not chr3 or 3)')
+    results = []
+    if gene_symbols := sorted({interval.data for interval in pickle.loads(iv_tree_pickle)[start:end + 1]}):
+        for gene_json in r.mget(gene_symbols):
+            gene_data = json.loads(gene_json)
+            # The stored extents can differ from the interval's (RefSeq and Ensembl share a symbol)
+            for genome_build, placements in gene_data["genome_builds"].items():
+                for placement in placements:
+                    if placement["contig"] == contig and placement["start"] <= end and placement["stop"] > start:
+                        results.append({"gene_symbol": gene_data["gene_symbol"], "genome_build": genome_build,
+                                        **placement})
+    return JsonResponse({"results": results})
 
 
 @require_data_loaded
