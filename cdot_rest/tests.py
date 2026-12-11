@@ -317,6 +317,23 @@ class ImportTranscriptsCommandTests(SimpleTestCase):
         merged = json.loads(self.redis.get("GATA2"))
         self.assertEqual(set(merged["genome_builds"]), {"GRCh37", "GRCh38", "T2T-CHM13v2.0"})
 
+    def test_gene_fields_from_preferred_build(self):
+        """ url, source etc are the GRCh38 file's in any load order, and a build that is not preferred
+            still supplies them when it is the only one """
+        def gene(symbol, build):
+            return {symbol: {"gene_symbol": symbol, "url": build + ".gff",
+                             "genome_builds": {build: [{"contig": "3", "start": 1, "stop": 2}]}}}
+        for symbol, builds in [("GATA2", ("GRCh37", "GRCh38", "T2T-CHM13v2.0")),
+                               ("BRCA2", ("T2T-CHM13v2.0", "GRCh38", "GRCh37")),
+                               ("RUNX1", ("T2T-CHM13v2.0", "GRCh37"))]:
+            for build in builds:
+                self.command._insert_transcripts(self.redis, "0.2.38", "RefSeq",
+                                                 self._gz({}, genes=gene(symbol, build)))
+        urls = {symbol: json.loads(self.redis.get(symbol))["url"] for symbol in ("GATA2", "BRCA2", "RUNX1")}
+        self.assertEqual(urls, {"GATA2": "GRCh38.gff", "BRCA2": "GRCh38.gff", "RUNX1": "GRCh37.gff"})
+        self.assertEqual(set(json.loads(self.redis.get("BRCA2"))["genome_builds"]),
+                         {"GRCh37", "GRCh38", "T2T-CHM13v2.0"})
+
     def test_reimport_is_idempotent_for_count(self):
         grch38 = self._gz({"NM_000059.3": self._tx("NM_000059.3", "GRCh38")})
         self.command._insert_transcripts(self.redis, "0.2.32", "RefSeq", grch38)

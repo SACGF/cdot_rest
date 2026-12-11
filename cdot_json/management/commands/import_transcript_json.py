@@ -24,6 +24,9 @@ class Command(BaseCommand):
     VALID_ANNOTATION_CONSORTIUMS = ', '.join(["'%s" % a for a in ANNOTATION_CONSORTIUMS])
     # Genome builds to pull when running 'latest' (see issues #11, #13).
     LATEST_GENOME_BUILDS = ["GRCh37", "GRCh38", "T2T-CHM13v2.0"]
+    # A gene's fields other than genome_builds (url, source, biotype, description...) are taken from
+    # the file of the first of these builds it is in, whatever order the files are loaded in
+    GENE_FIELDS_BUILD_PREFERENCE = ["GRCh38", "GRCh37", "T2T-CHM13v2.0"]
     # A staged load must have at least this fraction of the live transcript counts before we swap
     # it in - guards against a truncated/broken release replacing good data.
     MIN_STAGED_COUNT_RATIO = 0.9
@@ -198,6 +201,25 @@ class Command(BaseCommand):
         new["genome_builds"] = genome_builds
         return json.dumps(new)
 
+    @classmethod
+    def _gene_fields_rank(cls, gene):
+        """ Position in GENE_FIELDS_BUILD_PREFERENCE of the best build the gene is on (lower is better) """
+        preference = cls.GENE_FIELDS_BUILD_PREFERENCE
+        ranks = [preference.index(build) for build in gene.get("genome_builds") or {} if build in preference]
+        return min(ranks, default=len(preference))
+
+    @classmethod
+    def _merge_gene(cls, existing_json, new_json):
+        """ As _merge_genome_builds, but the other fields come from the copy with the preferred build
+            (see GENE_FIELDS_BUILD_PREFERENCE). The stored copy holds the fields of its best build, so
+            the new copy replaces them when its build is as good or better. """
+        existing = json.loads(existing_json)
+        new = json.loads(new_json)
+        genome_builds = existing.get("genome_builds") or {}
+        fields = new if cls._gene_fields_rank(new) <= cls._gene_fields_rank(existing) else existing
+        genome_builds.update(new.get("genome_builds") or {})
+        return json.dumps({**fields, "genome_builds": genome_builds})
+
 
     def _insert_refseqgene(self, r: Redis, cdot_json_file):
         """ RefSeqGenes (NG_) and LRG -> NG_ index. Merge genome_builds, as data with 'refseqgene' in
@@ -243,12 +265,13 @@ class Command(BaseCommand):
 
     BATCH_SIZE = 10000
 
-    def _flush_merged(self, r: Redis, batch):
+    def _flush_merged(self, r: Redis, batch, merge=None):
         """ Write a batch of {key: json} (transcripts or genes) to Redis, merging genome_builds
             with any existing copy. The same accession/gene appears in multiple per-build files
             (eg RefSeq NM_x.y is in both the GRCh37 and GRCh38 files, each with only its own
             build) - merge rather than overwrite, so we don't lose alignments. Returns the number
             of keys new to Redis (so counts stay idempotent across re-imports). """
+        merge = merge or self._merge_genome_builds
         accessions = list(batch)
         existing = r.mget(accessions)
         merged = {}
@@ -258,7 +281,7 @@ class Command(BaseCommand):
                 merged[accession] = batch[accession]
                 new_accessions += 1
             else:
-                merged[accession] = self._merge_genome_builds(existing_json, batch[accession])
+                merged[accession] = merge(existing_json, batch[accession])
         r.mset(merged)
         return new_accessions
 
@@ -305,10 +328,10 @@ class Command(BaseCommand):
                 if gene_symbol := gene["gene_symbol"]:
                     genes_data[gene_symbol] = json.dumps(gene)
                     if len(genes_data) >= self.BATCH_SIZE:
-                        self._flush_merged(r, genes_data)
+                        self._flush_merged(r, genes_data, merge=self._merge_gene)
                         genes_data.clear()
             if genes_data:
-                self._flush_merged(r, genes_data)
+                self._flush_merged(r, genes_data, merge=self._merge_gene)
             del genes_data
 
             logging.info("Adding transcripts for gene names")
