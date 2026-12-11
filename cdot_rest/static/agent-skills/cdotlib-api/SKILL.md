@@ -23,6 +23,19 @@ genomic region?"*, or *"What versions of this transcript exist?"*.
 - A **gene symbol** looks like `BRCA2`.
 - Genome builds are exactly: `GRCh37`, `GRCh38`, `T2T-CHM13v2.0`.
 
+## Coordinates
+
+Genomic coordinates are 0-based with an exclusive end, the convention of BED and Python
+slices, and not the 1-based inclusive one of GTF/GFF, NCBI, Ensembl and HGVS. This covers gene,
+transcript and RefSeqGene `start`/`stop`, `cds_start`/`cds_end` of a genome build, and the first 2
+numbers of each exon. Add 1 to a start for the 1-based range: `start` 128479421, `stop` 128493201
+is `128479422..128493201` at NCBI. Region query `start`/`end` and the `start_i`/`end_i` in its
+results are 0-based too.
+
+Transcript positions: the 4th and 5th numbers of an exon (where it is in the transcript) are
+1-based inclusive. `start_codon`/`stop_codon` are 0-based with an exclusive end, so the CDS starts
+at transcript base `start_codon + 1`.
+
 ## Tasks
 
 ### Get a transcript (exons, CDS, coordinates)
