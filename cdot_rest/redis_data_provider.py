@@ -22,16 +22,23 @@ def get_refseqgene_for_lrg(r: redis.Redis, lrg):
     return None
 
 
+class UnknownContigError(LookupError):
+    pass
+
+
 class RedisDataProvider(LocalDataProvider):
     def __init__(self, r: redis.Redis):
         super().__init__()
         self.redis = r
 
     def _get_contig_interval_tree(self, alt_ac):
-        contig_interval_tree = None
+        """ Raises UnknownContigError if alt_ac is not a contig (unknown, or the key of a gene or transcript) """
         if cit_pickle := self.redis.get(alt_ac):
-            contig_interval_tree = pickle.loads(cit_pickle)
-        return contig_interval_tree
+            try:
+                return pickle.loads(cit_pickle)
+            except pickle.UnpicklingError:
+                pass
+        raise UnknownContigError(alt_ac)
 
     def _get_transcript(self, tx_ac):
         transcript = None
