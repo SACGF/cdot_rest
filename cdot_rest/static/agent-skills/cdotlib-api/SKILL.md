@@ -67,6 +67,13 @@ underscores before matching tags across consortia.
 curl https://cdotlib.org/gene/BRCA2
 ```
 
+### Find genes overlapping a genomic region
+Where each gene is on the contig (`gene_symbol`, `genome_build`, `contig`, `start`, `stop`,
+`strand`), RefSeq and Ensembl together:
+```
+curl https://cdotlib.org/genes/region/NC_000003.12/128479000/128494000
+```
+
 ### Find transcripts overlapping a genomic region
 Returns RefSeq and Ensembl transcripts together. `aln_method` is always `splign` (every cdot
 alignment, Ensembl included, is stored as `splign`; any other value is a `400`):
