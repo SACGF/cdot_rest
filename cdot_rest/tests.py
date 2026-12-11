@@ -666,6 +666,13 @@ class RefSeqGeneTests(SimpleTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("splign", response.content.decode())
 
+    def test_region_unknown_contig(self):
+        """ A contig that is not in the data (or is the key of a gene or transcript) is a 404 that says so """
+        for contig in ["NC_999999.1", "chr7", "NM_015068.3"]:
+            response = self.client.get(reverse("transcripts_for_region", args=[contig, "splign", 1500, 1600]))
+            self.assertEqual(response.status_code, 404)
+            self.assertIn(contig, response.content.decode())
+
 
 class CapabilitiesViewTests(SimpleTestCase):
     def setUp(self):

@@ -409,6 +409,13 @@ paths:
               schema:
                 type: string
               example: aln_method must be "splign" (used for all cdot alignments, RefSeq and Ensembl)
+        "404":
+          description: The contig is not in the data. Contigs are RefSeq accessions (`NC_000003.12`), not `chr3` or `3`.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: Contig "chr3" not found. Contigs are RefSeq accessions, eg NC_000003.12 (not chr3 or 3)
 
 components:
   responses:

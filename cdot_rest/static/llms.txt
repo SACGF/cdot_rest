@@ -71,6 +71,7 @@ curl 'https://cdotlib.org/transcripts/gene/BRCA2/mane/GRCh38?annotation_consorti
 
 List transcripts overlapping a genomic region, RefSeq and Ensembl together. `aln_method` is always
 `splign` (every cdot alignment, Ensembl included, is stored as `splign`; any other value is a `400`).
+The contig is a RefSeq accession (`NC_000003.12`, not `chr3` or `3`); one that is not in the data is a `404`.
 The contig can also be a RefSeqGene (`NG_011340.1`) or genomic LRG
 (`LRG_1097`), in its own coordinates:
 ```

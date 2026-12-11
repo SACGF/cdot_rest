@@ -3,13 +3,14 @@ from functools import wraps
 
 import redis
 from django.conf import settings
-from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
+from django.http import Http404, HttpResponse, HttpResponseBadRequest, HttpResponseNotFound, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.cache import cache_page
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from cdot_rest.redis_data_provider import RedisDataProvider, get_refseqgene_for_lrg, get_transcript_key
+from cdot_rest.redis_data_provider import RedisDataProvider, UnknownContigError, get_refseqgene_for_lrg, \
+    get_transcript_key
 
 MINUTE_SECONDS = 60
 HOUR_SECONDS = MINUTE_SECONDS * 60
@@ -283,5 +284,9 @@ def transcripts_for_region(request, contig, aln_method, start, end):
         return HttpResponseBadRequest(
             f'aln_method must be "{RedisDataProvider.NCBI_ALN_METHOD}" (used for all cdot alignments, RefSeq and Ensembl)')
     rdp = RedisDataProvider(_get_redis())
-    data = {"results": rdp.get_tx_for_region(contig, aln_method, start, end)}
+    try:
+        data = {"results": rdp.get_tx_for_region(contig, aln_method, start, end)}
+    except UnknownContigError:
+        return HttpResponseNotFound(
+            f'Contig "{contig}" not found. Contigs are RefSeq accessions, eg NC_000003.12 (not chr3 or 3)')
     return JsonResponse(data)
