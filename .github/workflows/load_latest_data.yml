@@ -1,0 +1,94 @@
+name: load latest data
+
+# Loads the latest cdot data release into a Redis container as the server's update job does
+# (config/cdot-update.service), then asks the API for a few records. The tests use small made-up
+# data, so this is what finds a release the loader cannot read, or a loader change that breaks on
+# real data. cdotlib.org loads a new release at 03:00 UTC, and the scheduled run is every 4 hours,
+# so a release published less than about 5 hours before that can reach the server first.
+on:
+  schedule:
+    - cron: "17 */4 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - cdot_json/**
+      - cdot_rest/redis_data_provider.py
+      - requirements.txt
+      - .github/workflows/load_latest_data.yml
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      # What the server installs
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Find the latest data release
+        id: release
+        run: |
+          version=$(python -c "from cdot.data_release import get_latest_data_version_and_release as f; print(f()[0])")
+          echo "Latest compatible data release: $version"
+          [[ "$version" != "None" ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # A scheduled run does nothing when this release has loaded with this code before. GitHub
+      # drops a cache not read for 7 days, so the load is also repeated about weekly.
+      - name: Has this release loaded before?
+        id: loaded
+        if: github.event_name == 'schedule'
+        uses: actions/cache/restore@v4
+        with:
+          path: loaded.txt
+          key: loaded-${{ steps.release.outputs.version }}-${{ hashFiles('cdot_json/**', 'cdot_rest/redis_data_provider.py', 'requirements.txt') }}
+          lookup-only: true
+
+      - name: Load the release
+        if: steps.loaded.outputs.cache-hit != 'true'
+        run: python manage.py import_transcript_json latest --clear
+
+      - name: Check the API
+        if: steps.loaded.outputs.cache-hit != 'true'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          python manage.py runserver --noreload 8000 &
+          for _ in $(seq 30); do curl -fs localhost:8000/capabilities > /dev/null && break; sleep 1; done
+          # check <path> <jq test that must be true>
+          check() {
+            echo "$1"
+            curl -fsS "localhost:8000/$1" | jq -e "$2" > /dev/null
+          }
+          check capabilities ".data_version == \"$VERSION\""
+          check transcript/NM_000059.4 '.genome_builds | has("GRCh37") and has("GRCh38") and has("T2T-CHM13v2.0")'
+          check transcript/ENST00000380152.8 '.genome_builds | has("GRCh38")'
+          check transcript/NM_000059 'length > 1'
+          check gene/BRCA2 '.genome_builds | has("GRCh37") and has("GRCh38") and has("T2T-CHM13v2.0")'
+          check transcripts/gene/BRCA2/mane/GRCh38 'has("NM_000059.4")'
+          check transcripts/region/NC_000013.11/splign/32315000/32316000 '.results | length > 0'
+          check refseqgene/LRG_1097 '.accession == "NG_011340.1"'
+          check transcripts/region/LRG_1097/splign/6000/6100 '.results | length > 0'
+
+      - name: Remember that this release loaded
+        if: github.event_name == 'schedule' && steps.loaded.outputs.cache-hit != 'true'
+        run: echo "${{ steps.release.outputs.version }}" > loaded.txt
+      - if: github.event_name == 'schedule' && steps.loaded.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: loaded.txt
+          key: ${{ steps.loaded.outputs.cache-primary-key }}
