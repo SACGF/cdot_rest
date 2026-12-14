@@ -2,5 +2,5 @@ Django
 gunicorn
 redis
 ijson
-# >= 0.2.40: the separate RefSeqGene (NG_) file from data 0.2.39
-cdot>=0.2.40
+# >= 0.2.42: data 0.2.41 (aligned_by, alt_alignments genome_mismatch)
+cdot>=0.2.42

@@ -37,8 +37,8 @@ sudo bash /opt/cdot_rest/config/deploy.sh
 ```
 
 Dependencies are managed with [uv](https://docs.astral.sh/uv/); `requirements*.txt` are
-compiled from `requirements*.in`. `cdot` comes from PyPI (`>=0.2.40`, which handles
-`alt_alignments`, LRG/NG_ contigs in region queries and the separate RefSeqGene file). Upgrade it with `uv pip compile requirements.in -o
+compiled from `requirements*.in`. `cdot` comes from PyPI (`>=0.2.42`, which handles
+`alt_alignments`, LRG/NG_ contigs in region queries, the separate RefSeqGene file and data 0.2.41). Upgrade it with `uv pip compile requirements.in -o
 requirements.txt --upgrade-package cdot` (and the same for `requirements-test`).
 
 ## Architecture
