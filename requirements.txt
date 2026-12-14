@@ -27,7 +27,7 @@ configparser==7.2.0
     # via hgvs
 decorator==5.3.1
     # via ipython
-django==6.0.9
+django==6.0.11
     # via -r requirements.in
 executing==2.2.1
     # via stack-data
