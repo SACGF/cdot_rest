@@ -15,7 +15,7 @@
                 <h1 class="display-5 fw-bold">cdotlib.org</h1>
                 <p class="text-muted">HGVS Transcript REST API</p>
                 {% if total_count %}
-                <p class="col-md-8 fs-4">This server hosts {{ total_count|intcomma }} transcript versions to resolve HGVS.</p>
+                <p class="col-md-8 fs-4">This server hosts {{ total_count|intcomma }} transcript versions{% if alignment_count %} ({{ alignment_count|intcomma }} alignments to genome builds){% endif %} to resolve HGVS.</p>
                 {% else %}
                 <p class="col-md-8 fs-4">This server has no transcripts (need to run the 'import_transcript_json' command)</p>
                 {% endif %}

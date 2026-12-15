@@ -111,6 +111,7 @@ def index(request):
         "refseq_count": refseq_count,
         "ensembl_count": ensembl_count,
         "total_count": refseq_count + ensembl_count,
+        "alignment_count": int(r.get("alignment_count") or 0),
         "cdot_data_version": _decode(r.get("cdot_data_version")),
         "cdot_release_url": _decode(r.get("cdot_release_url")),
     }
