@@ -305,6 +305,8 @@ class ImportTranscriptsCommandTests(SimpleTestCase):
         self.assertEqual(set(merged["genome_builds"]), {"GRCh37", "GRCh38"})
         # Count is unique accessions across builds, not the sum of per-file rows
         self.assertEqual(int(self.redis.get("refseq_count")), 2)
+        # Alignments are the per-file rows: one per transcript and build
+        self.assertEqual(int(self.redis.get("alignment_count")), 3)
 
     def test_gene_genome_builds_merge_across_per_build_files(self):
         # Previously genes were overwritten, so only the last loaded build (T2T) survived
@@ -474,6 +476,11 @@ class IndexViewTests(SimpleTestCase):
         content = response.content.decode()
         self.assertIn("v0.2.27", content)
         self.assertNotIn("releases/tag", content)
+
+    def test_counts_versions_and_alignments(self):
+        self.redis.mset({"refseq_count": 2000, "ensembl_count": 1000, "alignment_count": 4500})
+        content = self.client.get(reverse("index")).content.decode()
+        self.assertIn("3,000 transcript versions (4,500 alignments to genome builds)", content)
 
     def test_no_release_no_version_section(self):
         response = self.client.get(reverse("index"))

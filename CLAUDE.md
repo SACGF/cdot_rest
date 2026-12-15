@@ -55,7 +55,7 @@ the views) is the contract that ties the two halves together:
 - `lrg_refseqgene:<LRG_1>` → RefSeqGene (NG_) accession of an LRG
 - `<contig>` → pickled interval tree (region queries)
 - `genes:<contig>` → pickled interval tree of gene symbols (`/genes/region`)
-- `refseq_count` / `ensembl_count`, `cdot_data_version`, `cdot_release_url` → front-page metadata
+- `refseq_count` / `ensembl_count` (transcript versions), `alignment_count` (transcript/build pairs), `cdot_data_version`, `cdot_release_url` → front-page metadata
 
 **`cdot_rest/views.py`** — plain Django function views, no DRF. Two access styles:
 1. Direct Redis reads via `_get_redis()` for the simple key lookups (transcript, gene, batch).

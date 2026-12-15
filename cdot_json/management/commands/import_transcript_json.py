@@ -295,12 +295,14 @@ class Command(BaseCommand):
             versions_by_accession = {}  # versionless accession -> set of full accessions
             lrg_transcripts = {}  # LRG transcript (LRG_1t1) -> RefSeq accession
             new_accessions = 0
+            alignments = 0  # transcripts read: one alignment each, as a file is one build
             batch = {}
 
             # Make this an iterator so that we can pass it and it also does work for us
             def transcripts_iter():
-                nonlocal new_accessions
+                nonlocal new_accessions, alignments
                 for transcript_id, transcript in ijson.kvitems(cdot_json_file, 'transcripts', use_float=True):
+                    alignments += 1
                     transcript["cdot_data_version"] = cdot_data_version
                     batch[transcript_id] = json.dumps(transcript)
                     versionless = transcript_id.rsplit(".", 1)[0]
@@ -320,6 +322,7 @@ class Command(BaseCommand):
             # Store eg "refseq_count" or "ensembl_count" - accumulate across per-build files
             key = annotation_consortium.lower() + "_count"
             r.incrby(key, new_accessions)
+            r.incrby("alignment_count", alignments)
 
             logging.info("Adding gene data")
             cdot_json_file.seek(0)
