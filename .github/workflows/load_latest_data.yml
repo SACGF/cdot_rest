@@ -86,6 +86,8 @@ jobs:
           check gene/BRCA2 '.genome_builds | has("GRCh37") and has("GRCh38") and has("T2T-CHM13v2.0")'
           check transcripts/gene/BRCA2/mane/GRCh38 'has("NM_000059.4")'
           check transcripts/region/NC_000013.11/splign/32315000/32316000 '.results | length > 0'
+          # BRCA2 on T2T chr13 (issue #56)
+          check transcripts/region/NC_060937.1/splign/31540000/31541000 '.results | map(.tx_ac) | index("NM_000059.4")'
           check refseqgene/LRG_1097 '.accession == "NG_011340.1"'
           check transcripts/region/LRG_1097/splign/6000/6100 '.results | length > 0'
 

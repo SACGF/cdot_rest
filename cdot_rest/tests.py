@@ -832,6 +832,44 @@ class RefSeqGeneTests(SimpleTestCase):
             self.assertIn(contig, response.content.decode())
 
 
+class GenomeBuildRegionTests(SimpleTestCase):
+    """ Region queries on the contigs of every build the loader loads, T2T included (issue #56) """
+    # BRCA2's contigs, as in data 0.2.41
+    CONTIGS = {"GRCh37": "NC_000013.10", "GRCh38": "NC_000013.11", "T2T-CHM13v2.0": "NC_060937.1"}
+
+    def setUp(self):
+        from cdot_json.management.commands.import_transcript_json import Command
+        cache.clear()
+        self.redis = fakeredis.FakeStrictRedis()
+        patcher = mock.patch("cdot_rest.views._get_redis", return_value=self.redis)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for build, contig in self.CONTIGS.items():
+            build_data = {"contig": contig, "strand": "+", "exons": [[1000, 2000, 0, 1, 1000, None]]}
+            transcript = {"id": "NM_000059.4", "gene_name": "BRCA2", "genome_builds": {build: build_data}}
+            Command()._insert_transcripts(self.redis, "0.2.41", "RefSeq",
+                                          ImportTranscriptsCommandTests._gz({"NM_000059.4": transcript}))
+        self.redis.set("cdot_data_version", "0.2.41")
+
+    def test_loaded_builds_known(self):
+        from cdot_json.management.commands.import_transcript_json import Command
+        from cdot_rest.redis_data_provider import RedisDataProvider
+        self.assertEqual(set(Command.LATEST_GENOME_BUILDS), set(self.CONTIGS))
+        self.assertEqual(set(RedisDataProvider(self.redis).assembly_by_contig.values()), set(self.CONTIGS))
+
+    def test_region_on_each_build(self):
+        for build, contig in self.CONTIGS.items():
+            with self.subTest(build=build):
+                response = self.client.get(reverse("transcripts_for_region", args=[contig, "splign", 1500, 1600]))
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual([(tx["tx_ac"], tx["alt_ac"], tx["start_i"], tx["end_i"]) for tx in response.json()["results"]],
+                                 [("NM_000059.4", contig, 1000, 2000)])
+
+    def test_gene_has_each_build(self):
+        response = self.client.get(reverse("transcripts_for_gene", args=["BRCA2"]))
+        self.assertEqual(sorted(tx["alt_ac"] for tx in response.json()["results"]), sorted(self.CONTIGS.values()))
+
+
 class CapabilitiesViewTests(SimpleTestCase):
     def setUp(self):
         self.redis = fakeredis.FakeStrictRedis()
