@@ -74,6 +74,12 @@ A systemd timer checks GitHub daily and loads a new data release when one is pub
 Redis and reloads, so the site is down for the load (~20 mins). The release version is stored last, so if
 a load fails the next run retries it.
 
+On a 4 GB server keep some swap. The loader turns off Redis's snapshot (`save`) rules while it writes,
+restores them afterwards, and takes one snapshot (`BGSAVE`) once the load is done: a snapshot forks Redis, and
+a fork alive during the load copies every page the load writes, which can double Redis's memory. That
+OOM-killed Redis, and it restarted with a half-loaded snapshot (#58). If Redis's `CONFIG` command is renamed
+or denied to the loader it logs a warning and loads with snapshots on.
+
 With RAM for two full copies of the data (8GB), change `--clear` to `--staging-db=1` in
 `cdot-update.service` to avoid the downtime: it loads into a spare Redis db and swaps it live with
 `SWAPDB` once complete, and a failed or short load never replaces the live data.

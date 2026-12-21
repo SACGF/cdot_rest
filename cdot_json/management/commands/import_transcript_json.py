@@ -6,9 +6,11 @@ import json
 import logging
 import re
 import requests
+import signal
 import tempfile
 from collections import defaultdict
 from redis import Redis
+from redis.exceptions import ResponseError
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -18,6 +20,46 @@ from cdot.data_release import get_latest_combo_file_urls, get_latest_data_versio
 
 from cdot_rest.redis_data_provider import CONTIGS_KEY, GENE_BIN, REDIS_SCHEMA_KEY, REDIS_SCHEMA_VERSION, TX_BIN, \
     get_bin_keys, get_stored_schema_version
+
+
+@contextlib.contextmanager
+def _snapshots_paused(r: Redis):
+    """ Turn off Redis's snapshot (RDB 'save') rules while loading, then take one snapshot when it's done.
+        A BGSAVE forks Redis, and while the fork lives every page the loader writes is copied, so a snapshot
+        started early in a load (which the save rules do) can double Redis's memory for the whole load. A
+        snapshot after the load shares nearly all its pages. Snapshots of a half-loaded db are no use anyway:
+        if Redis restarts mid-load it now comes back with the last complete one (issue #58) """
+    try:
+        save = r.config_get("save").get("save")
+    except ResponseError as e:  # CONFIG renamed or denied by an ACL
+        logging.warning("Can't pause Redis snapshots during the load (%s): a snapshot during it can double "
+                        "Redis's memory", e)
+        yield
+        return
+    if not save:  # Snapshots are off
+        yield
+        return
+
+    logging.info("Pausing Redis snapshots during the load (save '%s')", save)
+    r.config_set("save", "")
+    # Python exits on SIGTERM (systemctl stop) without running 'finally', which would leave snapshots off
+    try:
+        previous_sigterm = signal.signal(signal.SIGTERM, _exit_on_sigterm)
+    except ValueError:  # Only the main thread can set signal handlers
+        previous_sigterm = None
+    try:
+        yield
+        logging.info("Snapshotting Redis (BGSAVE)")
+        r.bgsave()  # Scheduled for after any snapshot already running
+    finally:
+        r.config_set("save", save)
+        if previous_sigterm is not None:
+            signal.signal(signal.SIGTERM, previous_sigterm)
+        logging.info("Restored Redis snapshots (save '%s')", save)
+
+
+def _exit_on_sigterm(signum, _frame):
+    raise SystemExit(128 + signum)
 
 
 class _BinWriter:
@@ -105,43 +147,46 @@ class Command(BaseCommand):
                     logging.info("cdot data release %s is loaded with Redis schema %d, this code writes %d - "
                                  "reloading", cdot_data_version, loaded_schema, REDIS_SCHEMA_VERSION)
 
-        staging_db = options.get("staging_db")
-        if staging_db is not None:
-            live_db = settings.REDIS_KWARGS.get("db", 0)
-            if staging_db == live_db:
-                raise CommandError(f"--staging-db must differ from the live Redis db ({live_db})")
-            r = Redis(**{**settings.REDIS_KWARGS, "db": staging_db})
-            logging.info("Loading into staging Redis db %d", staging_db)
-            r.flushdb()
-        else:
-            r = live_redis
-            if options.get("clear"):
-                logging.info("Clearing existing data from Redis (--clear)")
-                r.flushdb()
-        # Loading adds to what is there, so data written by older code would be left in its layout (issue #51)
-        stored_schema = get_stored_schema_version(r)
-        schema_current = r.dbsize() == 0 or stored_schema == REDIS_SCHEMA_VERSION
-        if subcommand == "latest" and not schema_current:
-            raise CommandError(f"Redis holds data written by older code (schema {stored_schema}, this code writes "
-                               f"{REDIS_SCHEMA_VERSION}): load with --clear or --staging-db")
-
-        try:
-            self._load(r, subcommand, options, cdot_data_version, release)
-        except BaseException:
+        # A Redis snapshot (BGSAVE fork) running while we write copies every page we change, so can double
+        # Redis's memory - that OOM-killed it on a 4 GB server (issue #58)
+        with _snapshots_paused(live_redis):
+            staging_db = options.get("staging_db")
             if staging_db is not None:
-                r.flushdb()  # Don't leave a partial copy using RAM
-            raise
-
-        if subcommand == "cdot_json":
-            # 'latest' stores it with the release. A file added to data written by older code leaves the old
-            # version, so that 'latest' reloads it
-            if schema_current:
-                r.set(REDIS_SCHEMA_KEY, REDIS_SCHEMA_VERSION)
+                live_db = settings.REDIS_KWARGS.get("db", 0)
+                if staging_db == live_db:
+                    raise CommandError(f"--staging-db must differ from the live Redis db ({live_db})")
+                r = Redis(**{**settings.REDIS_KWARGS, "db": staging_db})
+                logging.info("Loading into staging Redis db %d", staging_db)
+                r.flushdb()
             else:
-                logging.warning("Redis holds data written by older code (schema %d, this code writes %d): load "
-                                "with --clear for a consistent layout", stored_schema, REDIS_SCHEMA_VERSION)
-        if staging_db is not None:
-            self._swap_staging_live(live_redis, r, live_db, staging_db)
+                r = live_redis
+                if options.get("clear"):
+                    logging.info("Clearing existing data from Redis (--clear)")
+                    r.flushdb()
+            # Loading adds to what is there, so data written by older code would be left in its layout (issue #51)
+            stored_schema = get_stored_schema_version(r)
+            schema_current = r.dbsize() == 0 or stored_schema == REDIS_SCHEMA_VERSION
+            if subcommand == "latest" and not schema_current:
+                raise CommandError(f"Redis holds data written by older code (schema {stored_schema}, this code writes "
+                                   f"{REDIS_SCHEMA_VERSION}): load with --clear or --staging-db")
+
+            try:
+                self._load(r, subcommand, options, cdot_data_version, release)
+            except BaseException:
+                if staging_db is not None:
+                    r.flushdb()  # Don't leave a partial copy using RAM
+                raise
+
+            if subcommand == "cdot_json":
+                # 'latest' stores it with the release. A file added to data written by older code leaves the old
+                # version, so that 'latest' reloads it
+                if schema_current:
+                    r.set(REDIS_SCHEMA_KEY, REDIS_SCHEMA_VERSION)
+                else:
+                    logging.warning("Redis holds data written by older code (schema %d, this code writes %d): load "
+                                    "with --clear for a consistent layout", stored_schema, REDIS_SCHEMA_VERSION)
+            if staging_db is not None:
+                self._swap_staging_live(live_redis, r, live_db, staging_db)
         if subcommand == "latest":
             self._check_for_incompatible_release(cdot_data_version)
 
