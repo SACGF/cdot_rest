@@ -48,7 +48,8 @@ class _BinWriter:
 class Command(BaseCommand):
     ANNOTATION_CONSORTIUMS = ["RefSeq", "Ensembl"]
     VALID_ANNOTATION_CONSORTIUMS = ', '.join(["'%s" % a for a in ANNOTATION_CONSORTIUMS])
-    # Genome builds to pull when running 'latest' (see issues #11, #13).
+    # Genome builds to pull when running 'latest' (see issues #11, #13). RedisDataProvider.GENOME_BUILDS must have
+    # them all, or region queries on their contigs come back empty (#56, tested)
     LATEST_GENOME_BUILDS = ["GRCh37", "GRCh38", "T2T-CHM13v2.0"]
     # A gene's fields other than genome_builds (url, source, biotype, description...) are taken from
     # the file of the first of these builds it is in, whatever order the files are loaded in

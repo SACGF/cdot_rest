@@ -95,8 +95,12 @@ class UnknownContigError(LookupError):
 
 
 class RedisDataProvider(LocalDataProvider):
+    # The genome builds import_transcript_json loads (its LATEST_GENOME_BUILDS). cdot's default is GRCh37 and GRCh38 only, and a region query
+    # skips the transcripts on a contig of a build it doesn't know, so T2T regions came back empty (issue #56)
+    GENOME_BUILDS = ["GRCh37", "GRCh38", "T2T-CHM13v2.0"]
+
     def __init__(self, r: redis.Redis):
-        super().__init__()
+        super().__init__(assemblies=self.GENOME_BUILDS)
         self.redis = r
 
     def _get_contig_interval_tree(self, alt_ac):
