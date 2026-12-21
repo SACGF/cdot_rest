@@ -6,10 +6,8 @@ import json
 import logging
 import re
 import requests
-import pickle
 import tempfile
 from collections import defaultdict
-from intervaltree import IntervalTree
 from redis import Redis
 
 from django.conf import settings
@@ -17,9 +15,34 @@ from django.core.management.base import BaseCommand, CommandError
 from cdot import get_data_schema_int, models
 from cdot.data_release import get_latest_combo_file_urls, get_latest_data_version_and_release, \
     get_latest_refseqgene_file_url
-from cdot.hgvs.dataproviders import LocalDataProvider
 
-from cdot_rest.redis_data_provider import REDIS_SCHEMA_KEY, REDIS_SCHEMA_VERSION, get_stored_schema_version
+from cdot_rest.redis_data_provider import CONTIGS_KEY, GENE_BIN, REDIS_SCHEMA_KEY, REDIS_SCHEMA_VERSION, TX_BIN, \
+    get_bin_keys, get_stored_schema_version
+
+
+class _BinWriter:
+    """ Collects the ids in each region bin (see BIN_SHIFT) and adds them to Redis in batches. Merging with other
+        files' bins is the union SADD does """
+    def __init__(self, r: Redis, kind):
+        self.redis = r
+        self.kind = kind
+        self.bins = defaultdict(set)
+        self.contigs = set()
+
+    def add(self, contig, start, stop, id_):
+        self.contigs.add(contig)
+        for key in get_bin_keys(self.kind, contig, start, stop):
+            self.bins[key].add(id_)
+
+    def flush(self):
+        if self.contigs:
+            pipe = self.redis.pipeline(transaction=False)
+            pipe.sadd(CONTIGS_KEY[self.kind], *self.contigs)
+            for key, ids in self.bins.items():
+                pipe.sadd(key, *ids)
+            pipe.execute()
+        self.bins.clear()
+        self.contigs.clear()
 
 
 class Command(BaseCommand):
@@ -50,7 +73,7 @@ class Command(BaseCommand):
         # Skipping is the default. Accepted so installed cdot-update.service files that pass it still work
         parser_latest.add_argument('--if-newer', action='store_true', help=argparse.SUPPRESS)
 
-        # Loading is additive/merge (genome_builds merge, counts accumulate, sets/interval trees union),
+        # Loading is additive/merge (genome_builds merge, counts accumulate, sets incl. region bins union),
         # so upgrading to a new release on top of an old one leaves stale data behind. --clear wipes the
         # Redis db first for a clean reload.
         for subparser in (parser_file, parser_latest):
@@ -262,11 +285,11 @@ class Command(BaseCommand):
     @staticmethod
     def _insert_refseqgene_alignments(r: Redis, accession, alignments_by_transcript):
         """ Put each transcript's alignments on the NG_ into alt_alignments of its first build, where
-            the cdot client looks for them, and add them to the NG_'s interval tree. Transcripts not
+            the cdot client looks for them, and add them to the NG_'s region bins. Transcripts not
             loaded are skipped. """
         transcript_ids = list(alignments_by_transcript)
         merged = {}
-        iv_tree = IntervalTree()
+        tx_bins = _BinWriter(r, TX_BIN)
         for transcript_id, transcript_json in zip(transcript_ids, r.mget(transcript_ids)):
             if transcript_json is None:
                 continue
@@ -276,13 +299,10 @@ class Command(BaseCommand):
             build_data.setdefault("alt_alignments", {})[accession] = alignments
             merged[transcript_id] = json.dumps(transcript)
             for alignment in alignments:
-                tx_start, tx_end = models.get_span(alignment)
-                iv_tree[tx_start:tx_end] = transcript_id
+                tx_bins.add(accession, *models.get_span(alignment), transcript_id)
         if merged:
             r.mset(merged)
-            if existing_iv_tree_pickle := r.get(accession):
-                iv_tree |= pickle.loads(existing_iv_tree_pickle)
-            r.set(accession, pickle.dumps(iv_tree))
+            tx_bins.flush()
 
     BATCH_SIZE = 10000
 
@@ -313,31 +333,35 @@ class Command(BaseCommand):
             # serialized JSON at once was the peak memory consumer.
             logging.info("Reading and inserting transcripts into Redis...")
             versions_by_accession = {}  # versionless accession -> set of full accessions
+            tx_by_gene = defaultdict(set)
+            tx_bins = _BinWriter(r, TX_BIN)
             lrg_transcripts = {}  # LRG transcript (LRG_1t1) -> RefSeq accession
             new_accessions = 0
             alignments = 0  # transcripts read: one alignment each, as a file is one build
             batch = {}
 
-            # Make this an iterator so that we can pass it and it also does work for us
-            def transcripts_iter():
-                nonlocal new_accessions, alignments
-                for transcript_id, transcript in ijson.kvitems(cdot_json_file, 'transcripts', use_float=True):
-                    alignments += 1
-                    transcript["cdot_data_version"] = cdot_data_version
-                    batch[transcript_id] = json.dumps(transcript)
-                    versionless = transcript_id.rsplit(".", 1)[0]
-                    versions_by_accession.setdefault(versionless, set()).add(transcript_id)
-                    if lrg := transcript.get("lrg"):
-                        lrg_transcripts[f"lrg_transcript:{lrg}"] = transcript_id
-                    if len(batch) >= self.BATCH_SIZE:
-                        new_accessions += self._flush_merged(r, batch)
-                        batch.clear()
-                    yield transcript_id, transcript
-
-            tx_by_gene, tx_intervals = LocalDataProvider._get_tx_by_gene_and_intervals(transcripts_iter())
+            for transcript_id, transcript in ijson.kvitems(cdot_json_file, 'transcripts', use_float=True):
+                alignments += 1
+                transcript["cdot_data_version"] = cdot_data_version
+                batch[transcript_id] = json.dumps(transcript)
+                versionless = transcript_id.rsplit(".", 1)[0]
+                versions_by_accession.setdefault(versionless, set()).add(transcript_id)
+                if lrg := transcript.get("lrg"):
+                    lrg_transcripts[f"lrg_transcript:{lrg}"] = transcript_id
+                if gene_name := transcript.get("gene_name"):
+                    tx_by_gene[gene_name].add(transcript_id)
+                # Region bins hold the span of each alignment, the query looks up the exons
+                for build_data in transcript["genome_builds"].values():
+                    for contig, alignment in models.get_alignments(build_data):
+                        tx_bins.add(contig, *models.get_span(alignment), transcript_id)
+                if len(batch) >= self.BATCH_SIZE:
+                    new_accessions += self._flush_merged(r, batch)
+                    batch.clear()
+                    tx_bins.flush()
             if batch:  # final partial batch
                 new_accessions += self._flush_merged(r, batch)
                 batch.clear()
+            tx_bins.flush()
 
             # Store eg "refseq_count" or "ensembl_count" - accumulate across per-build files
             key = annotation_consortium.lower() + "_count"
@@ -348,23 +372,21 @@ class Command(BaseCommand):
             cdot_json_file.seek(0)
             # Genes have per-build genome_builds too - merge, or the last file loaded wins
             genes_data = {}
-            gene_intervals = defaultdict(IntervalTree)  # contig -> gene symbols
+            gene_bins = _BinWriter(r, GENE_BIN)
             for gene_id, gene in ijson.kvitems(cdot_json_file, 'genes', use_float=True):
                 if gene_symbol := gene["gene_symbol"]:
                     genes_data[gene_symbol] = json.dumps(gene)
                     for placements in (gene.get("genome_builds") or {}).values():
                         for placement in placements:
-                            gene_intervals[placement["contig"]][placement["start"]:placement["stop"]] = gene_symbol
+                            gene_bins.add(placement["contig"], placement["start"], placement["stop"], gene_symbol)
                     if len(genes_data) >= self.BATCH_SIZE:
                         self._flush_merged(r, genes_data, merge=self._merge_gene)
                         genes_data.clear()
+                        gene_bins.flush()
             if genes_data:
                 self._flush_merged(r, genes_data, merge=self._merge_gene)
             del genes_data
-
-            logging.info("Adding gene interval trees")
-            self._store_interval_trees(r, {f"genes:{contig}": iv_tree for contig, iv_tree in gene_intervals.items()})
-            del gene_intervals
+            gene_bins.flush()
 
             logging.info("Adding transcripts for gene names")
             for gene_name, transcript_set in tx_by_gene.items():
@@ -378,14 +400,3 @@ class Command(BaseCommand):
                 r.mset(lrg_transcripts)
 
             self._insert_refseqgene(r, cdot_json_file)
-
-            logging.info("Adding transcript interval trees")
-            self._store_interval_trees(r, tx_intervals)
-
-    @staticmethod
-    def _store_interval_trees(r: Redis, interval_trees_by_key):
-        """ Combined with the tree already stored under the key, from other imports """
-        for key, iv_tree in interval_trees_by_key.items():
-            if existing_iv_tree_pickle := r.get(key):
-                iv_tree = iv_tree | pickle.loads(existing_iv_tree_pickle)
-            r.set(key, pickle.dumps(iv_tree))
