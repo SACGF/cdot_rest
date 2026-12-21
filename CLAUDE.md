@@ -53,8 +53,11 @@ the views) is the contract that ties the two halves together:
 - `lrg_transcript:<LRG_1t1>` → RefSeq transcript accession of an LRG transcript
 - `refseqgene:<NG_accession>` → JSON RefSeqGene record (`genome_builds` merged across files)
 - `lrg_refseqgene:<LRG_1>` → RefSeqGene (NG_) accession of an LRG
-- `<contig>` → pickled interval tree (region queries)
-- `genes:<contig>` → pickled interval tree of gene symbols (`/genes/region`)
+- `tx_bin:<contig>:<n>` → Redis set of transcript accessions with an alignment overlapping bin `n` of the contig,
+  ie bases `n << BIN_SHIFT` up to `(n + 1) << BIN_SHIFT` (65,536 bp). Region queries `SUNION` the bins covering
+  the region, then cdot filters the transcripts on their exact coordinates (#50)
+- `gene_bin:<contig>:<n>` → Redis set of gene symbols with a placement overlapping bin `n` (`/genes/region`)
+- `tx_contigs` / `gene_contigs` → sets of the contigs with bins, so an unknown contig is a 404, not an empty result
 - `refseq_count` / `ensembl_count` (transcript versions), `alignment_count` (transcript/build pairs), `cdot_data_version`, `cdot_release_url` → front-page metadata
 - `cdot_rest_schema` → `REDIS_SCHEMA_VERSION` (`redis_data_provider.py`) of the loader that wrote the data
 
@@ -70,6 +73,8 @@ reading code may need to handle the old layout for that window (#51).
 2. `RedisDataProvider` (`cdot_rest/redis_data_provider.py`) for gene/region/tag queries — it
    subclasses cdot's `LocalDataProvider` and overrides the `_get_*` accessors to read Redis,
    decoding transcripts and genes into `cdot.models` structs as cdot's own providers do (#47).
+   For region queries `_get_contig_interval_tree` returns a `_BinnedRegion`, which answers cdot's
+   `tree[start:end]` from the region bins.
    This reuses cdot's ranking/selection logic so the server stays consistent with the cdot
    client library. Tags ranking is intentionally left client-side (issue #12).
 
@@ -81,7 +86,7 @@ CSRF-exempt, capped at `MAX_BATCH_SIZE` ids.
   OOM-killed a 4 GB server.
 - Loading is **additive/merge, not overwrite**: the same accession appears in multiple
   per-build files, so `genome_builds` are merged (`_merge_genome_builds`), counts only count
-  accessions new to Redis (idempotent re-import), and interval trees are unioned. Use `--clear`
+  accessions new to Redis (idempotent re-import), and region bins are set unions. Use `--clear`
   (`flushdb`) when upgrading releases to avoid stale accessions.
 - A gene's fields other than `genome_builds` (`url`, `source`, `biotype`...) come from its GRCh38
   file, then GRCh37, then T2T, whatever the load order (`_merge_gene`).
