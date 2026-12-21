@@ -7,6 +7,20 @@ import redis
 from cdot.hgvs.dataproviders import LocalDataProvider
 
 
+# The Redis keys written by import_transcript_json are a contract with the code that reads them. Bump this in
+# any change that needs the stored data rewritten (new keys, or a change to what a key holds): `latest` then
+# reloads data written by older code, even when that release is already loaded (issue #51)
+REDIS_SCHEMA_VERSION = 1
+REDIS_SCHEMA_KEY = "cdot_rest_schema"
+
+
+def get_stored_schema_version(r: redis.Redis) -> int:
+    """ Schema version of the data in Redis. 0 for data loaded before it was recorded """
+    if version := r.get(REDIS_SCHEMA_KEY):
+        return int(version)
+    return 0
+
+
 def get_transcript_key(r: redis.Redis, accession):
     """ Redis key of a transcript - an LRG transcript (LRG_1t1) is stored as its RefSeq transcript """
     if accession.startswith("LRG_"):

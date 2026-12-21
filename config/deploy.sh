@@ -78,6 +78,20 @@ if [[ -z "$HEALTHY" ]]; then
     exit 1
 fi
 
+echo "==> Checking the Redis data was written by this code's loader"
+# When a change to the loader needs the data rewritten (REDIS_SCHEMA_VERSION, issue #51), start the update
+# now rather than waiting for the timer. 'latest' reloads the release, with whatever downtime the unit's
+# options give (--clear: 503 for ~20 mins). Until then the site serves the data in the old layout
+if ! as_user ".venv/bin/python manage.py check_redis_schema"; then
+    if [[ -f /lib/systemd/system/cdot-update.service ]]; then
+        echo "    starting cdot-update.service to reload it (journalctl -u cdot-update -f)"
+        systemctl start --no-block cdot-update.service
+    else
+        echo "    cdot-update.service is not installed, reload by hand:"
+        echo "      sudo -u $APP_USER $REPO/.venv/bin/python $REPO/manage.py import_transcript_json latest --clear"
+    fi
+fi
+
 echo "==> Checking server config against config/"
 for unit in gunicorn.service cdot-update.service cdot-update.timer; do
     if [[ ! -f "/lib/systemd/system/$unit" ]]; then
