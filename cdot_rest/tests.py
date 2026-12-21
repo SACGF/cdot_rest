@@ -779,8 +779,11 @@ class RefSeqGeneTests(SimpleTestCase):
                 mock.patch(f"{module}.get_latest_refseqgene_file_url", return_value=list(files)[2]), \
                 mock.patch(f"{module}.Command._download", side_effect=lambda url: contextlib.nullcontext(files[url])):
             Command()._load(r, "latest", {}, "0.2.39", {})
-        for key in ["NM_015068.3", f"refseqgene:{self.NG}", "lrg_refseqgene:LRG_1097", self.NG]:
+        for key in ["NM_015068.3", f"refseqgene:{self.NG}", "lrg_refseqgene:LRG_1097"]:
             self.assertEqual(r.get(key), self.redis.get(key), key)
+        for key in ["tx_contigs", f"tx_bin:{self.NG}:0"]:
+            self.assertEqual(r.smembers(key), self.redis.smembers(key), key)
+        self.assertIn(self.NG.encode(), r.smembers("tx_contigs"))
 
     def test_lrg_transcript(self):
         response = self.client.get(reverse("transcript", args=["LRG_1097t3"]))
@@ -842,3 +845,122 @@ class CapabilitiesViewTests(SimpleTestCase):
         # Not cached
         self.redis.set("cdot_data_version", "0.2.38")
         self.assertEqual(self.client.get(reverse("capabilities")).json()["data_version"], "0.2.38")
+
+
+class RegionBinsTests(SimpleTestCase):
+    """ Region queries read sets of ids for fixed size bins of the contig, not a pickled interval tree (issue #50) """
+    CONTIG = "NC_000013.11"  # GRCh38
+    BIN = 1 << 16
+
+    @staticmethod
+    def _alignment(start, stop, strand="+"):
+        return {"strand": strand, "exons": [[start, stop, 0, 1, stop - start, None]]}
+
+    @classmethod
+    def _tx(cls, accession, start, stop, alt_alignments=None):
+        build_data = {"contig": cls.CONTIG, **cls._alignment(start, stop)}
+        if alt_alignments:
+            build_data["alt_alignments"] = alt_alignments
+        return {"id": accession, "gene_name": "GENE" + accession, "genome_builds": {"GRCh38": build_data}}
+
+    @classmethod
+    def _gene(cls, symbol, start, stop):
+        return {"gene_symbol": symbol,
+                "genome_builds": {"GRCh38": [{"contig": cls.CONTIG, "start": start, "stop": stop, "strand": "+"}]}}
+
+    def setUp(self):
+        from cdot_json.management.commands.import_transcript_json import Command
+        cache.clear()
+        self.redis = fakeredis.FakeStrictRedis()
+        patcher = mock.patch("cdot_rest.views._get_redis", return_value=self.redis)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        b = self.BIN
+        self.transcripts = {
+            "NM_1.1": self._tx("NM_1.1", b - 500, b + 500),  # Over the bin 0/1 boundary
+            "NM_2.1": self._tx("NM_2.1", 100, 5 * b + 100),  # Long: bins 0 to 5
+            "NM_3.1": self._tx("NM_3.1", 2 * b + 10, 2 * b + 20),  # In bin 2
+            # On the contig twice: bin 0, and bin 7 as an alt alignment
+            "NM_4.1": self._tx("NM_4.1", 1000, 2000, {self.CONTIG: [self._alignment(7 * b, 7 * b + 50, "-")]}),
+            "NM_5.1": self._tx("NM_5.1", 3 * b, 4 * b),  # Ends where bin 4 starts
+        }
+        genes = {"1": self._gene("GENE_A", b - 10, b + 10), "2": self._gene("GENE_B", 3 * b, 4 * b)}
+        Command()._insert_transcripts(self.redis, "0.2.41", "RefSeq",
+                                      ImportTranscriptsCommandTests._gz(self.transcripts, genes=genes))
+        self.redis.set("cdot_data_version", "0.2.41")
+
+    def _region(self, start, end, contig=CONTIG):
+        response = self.client.get(reverse("transcripts_for_region", args=[contig, "splign", start, end]))
+        self.assertEqual(response.status_code, 200)
+        return sorted((tx["tx_ac"], tx["start_i"], tx["end_i"], tx["alt_strand"]) for tx in response.json()["results"])
+
+    def _genes(self, start, end):
+        response = self.client.get(reverse("genes_for_region", args=[self.CONTIG, start, end]))
+        self.assertEqual(response.status_code, 200)
+        return sorted(g["gene_symbol"] for g in response.json()["results"])
+
+    def test_keys(self):
+        self.assertEqual(self.redis.smembers("tx_contigs"), {self.CONTIG.encode()})
+        self.assertEqual(self.redis.smembers("gene_contigs"), {self.CONTIG.encode()})
+        self.assertEqual(self.redis.smembers(f"tx_bin:{self.CONTIG}:1"), {b"NM_1.1", b"NM_2.1"})
+        self.assertEqual(self.redis.smembers(f"tx_bin:{self.CONTIG}:4"), {b"NM_2.1"})  # NM_5.1's stop is exclusive
+        self.assertEqual(self.redis.smembers(f"gene_bin:{self.CONTIG}:0"), {b"GENE_A"})
+        self.assertIsNone(self.redis.get(self.CONTIG))  # No pickled interval tree
+
+    def test_regions(self):
+        b = self.BIN
+        nm_1 = ("NM_1.1", b - 500, b + 500, 1)
+        nm_2 = ("NM_2.1", 100, 5 * b + 100, 1)
+        nm_4 = ("NM_4.1", 1000, 2000, 1)
+        nm_5 = ("NM_5.1", 3 * b, 4 * b, 1)
+        self.assertEqual(self._region(b + 100, b + 200), [nm_1, nm_2])  # Bin 1 side of NM_1.1
+        self.assertEqual(self._region(b - 200, b - 100), [nm_1, nm_2])  # Bin 0 side
+        self.assertEqual(self._region(1500, b + 1), [nm_1, nm_2, nm_4])  # Over the boundary
+        self.assertEqual(self._region(2 * b + 30, 2 * b + 40), [nm_2])  # Inside a long transcript only
+        self.assertEqual(self._region(7 * b, 7 * b + 1), [("NM_4.1", 7 * b, 7 * b + 50, -1)])  # Its 2nd alignment
+        self.assertEqual(self._region(4 * b, 4 * b + 1), [nm_2])  # NM_5.1's stop is exclusive
+        self.assertEqual(self._region(4 * b - 1, 4 * b - 1), [nm_2, nm_5])
+        self.assertEqual(self._region(10 * b, 11 * b), [])  # A known contig, nothing there
+        self.assertEqual(len(self._region(0, 100 * b)), 6)  # Wide
+
+    def test_genes(self):
+        b = self.BIN
+        self.assertEqual(self._genes(b, b + 1), ["GENE_A"])
+        self.assertEqual(self._genes(b + 10, 3 * b), ["GENE_B"])  # GENE_A's stop is exclusive
+        self.assertEqual(self._genes(5 * b, 6 * b), [])
+
+    def test_unknown_contig(self):
+        for kind in ["transcripts_for_region", "genes_for_region"]:
+            args = ["NC_000001.11", "splign", 1, 2] if kind == "transcripts_for_region" else ["NC_000001.11", 1, 2]
+            self.assertEqual(self.client.get(reverse(kind, args=args)).status_code, 404)
+
+    def test_same_as_interval_tree(self):
+        """ The answers of cdot's interval tree, which data loaded before the bins (Redis schema 1) has """
+        import pickle
+        import random
+        from cdot.hgvs.dataproviders import LocalDataProvider
+        _, tx_intervals = LocalDataProvider._get_tx_by_gene_and_intervals(self.transcripts.items())
+        legacy = fakeredis.FakeStrictRedis(server=fakeredis.FakeServer())
+        legacy.mset({accession: json.dumps(transcript) for accession, transcript in self.transcripts.items()})
+        legacy.set(self.CONTIG, pickle.dumps(tx_intervals[self.CONTIG]))
+        legacy.set("cdot_data_version", "0.2.41")
+        rng = random.Random(50)
+        regions = [(start, start + rng.choice([0, 1, 100, self.BIN, 3 * self.BIN]))
+                   for start in (rng.randrange(8 * self.BIN) for _ in range(200))]
+        binned = [self._region(*region) for region in regions]
+        with mock.patch("cdot_rest.views._get_redis", return_value=legacy):
+            cache.clear()
+            self.assertEqual([self._region(*region) for region in regions], binned)
+        self.assertTrue(any(binned))
+
+    def test_legacy_genes_interval_tree(self):
+        """ /genes/region reads the pickled tree of data loaded before the bins, until it is reloaded """
+        import pickle
+        from intervaltree import IntervalTree
+        self.redis.delete("gene_contigs")
+        self.assertEqual(self.client.get(reverse("genes_for_region", args=[self.CONTIG, 1, 2])).status_code, 404)
+        iv_tree = IntervalTree()
+        iv_tree[self.BIN - 10:self.BIN + 10] = "GENE_A"
+        self.redis.set(f"genes:{self.CONTIG}", pickle.dumps(iv_tree))
+        cache.clear()
+        self.assertEqual(self._genes(self.BIN, self.BIN + 1), ["GENE_A"])

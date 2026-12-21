@@ -1,6 +1,7 @@
 import json
 import pickle
 from codecs import decode
+from types import SimpleNamespace
 
 import redis
 
@@ -10,7 +11,7 @@ from cdot.hgvs.dataproviders import LocalDataProvider
 # The Redis keys written by import_transcript_json are a contract with the code that reads them. Bump this in
 # any change that needs the stored data rewritten (new keys, or a change to what a key holds): `latest` then
 # reloads data written by older code, even when that release is already loaded (issue #51)
-REDIS_SCHEMA_VERSION = 1
+REDIS_SCHEMA_VERSION = 2  # 2: region bins (tx_bin:, gene_bin:) replaced pickled interval trees (#50)
 REDIS_SCHEMA_KEY = "cdot_rest_schema"
 
 
@@ -19,6 +20,58 @@ def get_stored_schema_version(r: redis.Redis) -> int:
     if version := r.get(REDIS_SCHEMA_KEY):
         return int(version)
     return 0
+
+
+# Region queries (issue #50). A contig is cut into bins of 2**BIN_SHIFT bp, and each bin's key holds a set of the
+# ids (transcript accessions or gene symbols) with an alignment/placement overlapping it. A query reads the
+# bins covering the region: a superset of the ids overlapping it, which callers filter on exact coordinates.
+BIN_SHIFT = 16
+TX_BIN = "tx_bin"  # tx_bin:<contig>:<n> -> transcript accessions
+GENE_BIN = "gene_bin"  # gene_bin:<contig>:<n> -> gene symbols
+# Contigs with bins of each kind (so an unknown contig is told from an empty region)
+CONTIGS_KEY = {TX_BIN: "tx_contigs", GENE_BIN: "gene_contigs"}
+
+
+def get_bins(start, stop):
+    """ Bin numbers overlapping the 0-based half-open span start..stop """
+    if stop <= start:
+        return range(0)
+    return range(start >> BIN_SHIFT, ((stop - 1) >> BIN_SHIFT) + 1)
+
+
+def get_bin_keys(kind, contig, start, stop):
+    return [f"{kind}:{contig}:{n}" for n in get_bins(start, stop)]
+
+
+def get_ids_for_region(r: redis.Redis, kind, contig, start, stop) -> set[str]:
+    """ Ids of kind TX_BIN or GENE_BIN that may overlap contig:start..stop (half-open), for the caller to filter """
+    if bin_keys := get_bin_keys(kind, contig, start, stop):
+        return {decode(m) for m in r.sunion(bin_keys)}
+    return set()
+
+
+def get_legacy_interval_tree(r: redis.Redis, key):
+    """ Data loaded before REDIS_SCHEMA_VERSION 2 has a pickled IntervalTree in place of bins. Read until it is
+        reloaded (deploy.sh starts that), so region queries don't come back empty in between. None if it isn't
+        one. Remove once no server has schema 1 data """
+    if (data := r.get(key)) and data.startswith(b"\x80"):  # Pickle protocol 2+, JSON is never binary
+        try:
+            return pickle.loads(data)
+        except pickle.UnpicklingError:
+            pass
+    return None
+
+
+class _BinnedRegion:
+    """ What LocalDataProvider.get_tx_for_region needs from an interval tree: tree[start:stop] gives items
+        with .data, the transcript ids that may overlap. Read from the contig's bins """
+    def __init__(self, r: redis.Redis, contig):
+        self.redis = r
+        self.contig = contig
+
+    def __getitem__(self, region: slice):
+        ids = get_ids_for_region(self.redis, TX_BIN, self.contig, region.start, region.stop)
+        return [SimpleNamespace(data=transcript_id) for transcript_id in sorted(ids)]
 
 
 def get_transcript_key(r: redis.Redis, accession):
@@ -46,12 +99,12 @@ class RedisDataProvider(LocalDataProvider):
         self.redis = r
 
     def _get_contig_interval_tree(self, alt_ac):
-        """ Raises UnknownContigError if alt_ac is not a contig (unknown, or the key of a gene or transcript) """
-        if cit_pickle := self.redis.get(alt_ac):
-            try:
-                return pickle.loads(cit_pickle)
-            except pickle.UnpicklingError:
-                pass
+        """ Something indexed like an IntervalTree, from the contig's bins (issue #50). Raises UnknownContigError
+            if alt_ac is not a contig (unknown, or the key of a gene or transcript) """
+        if self.redis.sismember(CONTIGS_KEY[TX_BIN], alt_ac):
+            return _BinnedRegion(self.redis, alt_ac)
+        if (iv_tree := get_legacy_interval_tree(self.redis, alt_ac)) is not None:
+            return iv_tree
         raise UnknownContigError(alt_ac)
 
     def _get_transcript(self, tx_ac):

@@ -1,6 +1,5 @@
 import json
 import logging
-import pickle
 from functools import wraps
 
 import redis
@@ -11,8 +10,9 @@ from django.views.decorators.cache import cache_page
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from cdot_rest.redis_data_provider import REDIS_SCHEMA_KEY, REDIS_SCHEMA_VERSION, RedisDataProvider, \
-    UnknownContigError, get_refseqgene_for_lrg, get_transcript_key
+from cdot_rest.redis_data_provider import CONTIGS_KEY, GENE_BIN, REDIS_SCHEMA_KEY, REDIS_SCHEMA_VERSION, \
+    RedisDataProvider, UnknownContigError, get_ids_for_region, get_legacy_interval_tree, get_refseqgene_for_lrg, \
+    get_transcript_key
 
 MINUTE_SECONDS = 60
 HOUR_SECONDS = MINUTE_SECONDS * 60
@@ -161,11 +161,15 @@ def gene(request, gene_symbol):
 def genes_for_region(request, contig, start, end):
     """ Where each gene overlapping the region is on the contig. The region is as in transcripts_for_region """
     r = _get_redis()
-    if (iv_tree_pickle := r.get(f"genes:{contig}")) is None:
+    if r.sismember(CONTIGS_KEY[GENE_BIN], contig):
+        gene_symbols = get_ids_for_region(r, GENE_BIN, contig, start, end + 1)
+    elif (iv_tree := get_legacy_interval_tree(r, f"genes:{contig}")) is not None:
+        gene_symbols = {interval.data for interval in iv_tree[start:end + 1]}
+    else:
         return HttpResponseNotFound(
             f'Contig "{contig}" not found. Contigs are RefSeq accessions, eg NC_000003.12 (not chr3 or 3)')
     results = []
-    if gene_symbols := sorted({interval.data for interval in pickle.loads(iv_tree_pickle)[start:end + 1]}):
+    if gene_symbols := sorted(gene_symbols):
         for gene_json in r.mget(gene_symbols):
             gene_data = json.loads(gene_json)
             # The stored extents can differ from the interval's (RefSeq and Ensembl share a symbol)
