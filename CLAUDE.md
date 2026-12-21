@@ -62,7 +62,8 @@ the views) is the contract that ties the two halves together:
    Versionless accessions (no `.`) expand through the `versions:` set, sorted *numerically* by
    version (`_version_sort_key`, so `.10` sorts after `.2`).
 2. `RedisDataProvider` (`cdot_rest/redis_data_provider.py`) for gene/region/tag queries — it
-   subclasses cdot's `LocalDataProvider` and overrides the `_get_*` accessors to read Redis.
+   subclasses cdot's `LocalDataProvider` and overrides the `_get_*` accessors to read Redis,
+   decoding transcripts and genes into `cdot.models` structs as cdot's own providers do (#47).
    This reuses cdot's ranking/selection logic so the server stays consistent with the cdot
    client library. Tags ranking is intentionally left client-side (issue #12).
 

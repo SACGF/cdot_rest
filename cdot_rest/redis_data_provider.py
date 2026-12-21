@@ -1,9 +1,10 @@
-import json
 import pickle
 from codecs import decode
 
+import msgspec
 import redis
 
+from cdot import models
 from cdot.hgvs.dataproviders import LocalDataProvider
 
 
@@ -40,20 +41,32 @@ class RedisDataProvider(LocalDataProvider):
                 pass
         raise UnknownContigError(alt_ac)
 
+    # Transcripts and genes are decoded into cdot.models structs, as cdot's own providers hold (issue #47).
+    # Unknown fields (from data newer than the installed cdot) are skipped. The views that serve
+    # transcript/gene JSON read Redis directly, so what they return is unchanged.
+
     def _get_transcript(self, tx_ac):
-        transcript = None
-        if t_str := self.redis.get(get_transcript_key(self.redis, tx_ac)):
-            transcript = json.loads(t_str)
-        return transcript
+        if t_bytes := self.redis.get(get_transcript_key(self.redis, tx_ac)):
+            return msgspec.json.decode(t_bytes, type=models.Transcript)
+        return None
+
+    def _get_transcripts(self, tx_acs) -> dict:
+        """ One MGET rather than a GET per transcript (gene, tags and region queries all come through here).
+            Keyed by the accession asked for, None for a miss, as the base class's default """
+        tx_acs = list(dict.fromkeys(tx_acs))
+        if not tx_acs:
+            return {}
+        values = self.redis.mget([get_transcript_key(self.redis, tx_ac) for tx_ac in tx_acs])
+        return {tx_ac: msgspec.json.decode(t_bytes, type=models.Transcript) if t_bytes else None
+                for tx_ac, t_bytes in zip(tx_acs, values)}
 
     def _get_refseqgene_for_lrg(self, lrg):
         return get_refseqgene_for_lrg(self.redis, lrg)
 
     def _get_gene(self, gene):
-        gene_data = None
-        if g_str := self.redis.get(gene):
-            gene_data = json.loads(g_str)
-        return gene_data
+        if g_bytes := self.redis.get(gene):
+            return msgspec.json.decode(g_bytes, type=models.Gene)
+        return None
 
     def _get_transcript_ids_for_gene(self, gene):
         return [decode(x) for x in self.redis.smembers(f"transcripts:{gene}")]

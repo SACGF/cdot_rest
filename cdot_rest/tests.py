@@ -128,6 +128,8 @@ class TranscriptTagsForGeneViewTests(SimpleTestCase):
 
     @staticmethod
     def _tx(accession, build, exons, tag=None):
+        """ exons: [[start, end]] - made into cdot exons (start, end, exon number, cDNA start, cDNA end, gap) """
+        exons = [[start, end, i, 1, end - start, None] for i, (start, end) in enumerate(exons)]
         build_data = {"contig": "NC_000013.11", "strand": "+", "exons": exons}
         if tag is not None:
             build_data["tag"] = tag
@@ -182,6 +184,8 @@ class ManeTranscriptsForGeneViewTests(SimpleTestCase):
 
     @staticmethod
     def _tx(accession, build, exons, tag=None):
+        """ exons: [[start, end]] - made into cdot exons (start, end, exon number, cDNA start, cDNA end, gap) """
+        exons = [[start, end, i, 1, end - start, None] for i, (start, end) in enumerate(exons)]
         build_data = {"contig": "NC_000013.11", "strand": "+", "exons": exons}
         if tag is not None:
             build_data["tag"] = tag
@@ -760,3 +764,53 @@ class CapabilitiesViewTests(SimpleTestCase):
         # Not cached
         self.redis.set("cdot_data_version", "0.2.38")
         self.assertEqual(self.client.get(reverse("capabilities")).json()["data_version"], "0.2.38")
+
+
+class RedisDataProviderTests(SimpleTestCase):
+    """ The provider gives cdot's LocalDataProvider code cdot.models structs, as cdot's own providers do (issue #47) """
+
+    def setUp(self):
+        from cdot_json.management.commands.import_transcript_json import Command
+        from cdot_rest.redis_data_provider import RedisDataProvider
+        self.redis = fakeredis.FakeStrictRedis()
+        RefSeqGeneTests.load(Command(), self.redis)
+        self.rdp = RedisDataProvider(self.redis)
+
+    def test_transcript_is_struct(self):
+        from cdot import models
+        transcript = self.rdp._get_transcript("NM_015068.3")
+        self.assertIsInstance(transcript, models.Transcript)
+        self.assertEqual(set(transcript.genome_builds), {"GRCh37", "GRCh38"})
+        # An LRG transcript is its RefSeq transcript
+        self.assertEqual(self.rdp._get_transcript("LRG_1097t3"), transcript)
+        self.assertIsNone(self.rdp._get_transcript("NM_999999.1"))
+
+    def test_get_transcripts(self):
+        transcripts = self.rdp._get_transcripts(["NM_015068.3", "NM_999999.1", "LRG_1097t3", "NM_015068.3"])
+        self.assertEqual(list(transcripts), ["NM_015068.3", "NM_999999.1", "LRG_1097t3"])
+        self.assertIsNone(transcripts["NM_999999.1"])
+        self.assertEqual(transcripts["LRG_1097t3"].id, "NM_015068.3")
+        self.assertEqual(self.rdp._get_transcripts([]), {})
+
+    def test_unknown_fields_skipped(self):
+        """ Data newer than the installed cdot can have fields it doesn't know """
+        transcript = json.loads(self.redis.get("NM_015068.3"))
+        transcript["new_field"] = 1
+        transcript["genome_builds"]["GRCh38"]["new_build_field"] = [1]
+        self.redis.set("NM_015068.3", json.dumps(transcript))
+        self.assertEqual(self.rdp._get_transcript("NM_015068.3").id, "NM_015068.3")
+
+    def test_gene_is_struct(self):
+        from cdot import models
+        self.redis.set("PEG10", json.dumps({"gene_symbol": "PEG10", "aliases": "EDR, HB-1", "new_field": 1}))
+        gene = self.rdp._get_gene("PEG10")
+        self.assertIsInstance(gene, models.Gene)
+        self.assertEqual(self.rdp.get_gene_info("PEG10")["aliases"], "{EDR,HB-1}")
+        self.assertIsNone(self.rdp._get_gene("NOTAGENE"))
+
+    def test_queries(self):
+        self.assertEqual({(tx["tx_ac"], tx["alt_ac"]) for tx in self.rdp.get_tx_for_gene("PEG10")},
+                         {("NM_015068.3", "NC_000007.13"), ("NM_015068.3", "NC_000007.14"),
+                          ("NM_015068.3", RefSeqGeneTests.NG)})
+        [tx] = self.rdp.get_tx_for_region("NC_000007.14", "splign", 1500, 1600)
+        self.assertEqual((tx["tx_ac"], tx["start_i"], tx["end_i"], tx["alt_strand"]), ("NM_015068.3", 1000, 2000, 1))
