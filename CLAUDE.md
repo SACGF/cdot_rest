@@ -93,6 +93,9 @@ CSRF-exempt, capped at `MAX_BATCH_SIZE` ids.
 - RefSeqGene (`NG_`) alignments come from the release's separate RefSeqGene file
   (`refseqgene.transcripts`). `_insert_refseqgene` puts them in `alt_alignments` of each stored
   transcript's first build (where the cdot client looks), so it must run after the RefSeq files.
+- Redis snapshots (`save` rules) are off for the load and restored after it, even on SIGTERM, followed by one
+  `BGSAVE` (`_snapshots_paused`): a BGSAVE fork alive while loading copies every page written, doubling
+  Redis's memory, which OOM-killed it on the 4 GB server (#58).
 - `--staging-db N` (latest only) loads into a spare db, sanity checks counts against live, then
   `SWAPDB`s it live and flushes the old copy. No downtime but needs RAM for two copies.
 

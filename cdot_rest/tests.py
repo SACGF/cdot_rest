@@ -536,6 +536,91 @@ class ScheduledUpdateTests(SimpleTestCase):
         with self.assertRaisesRegex(CommandError, "0.3.0"):
             self._call("0.2.34", releases=releases)
 
+    def test_snapshots_paused_during_load(self):
+        """ A Redis snapshot during the load doubled Redis's memory (issue #58). fakeredis has no CONFIG """
+        config = {"save": "3600 1"}
+
+        def load(r, *args):
+            self.assertEqual(config["save"], "")
+            r.mset({"refseq_count": 100, "ensembl_count": 100, "cdot_data_version": "0.2.35",
+                    "cdot_rest_schema": REDIS_SCHEMA_VERSION})
+
+        def config_get(name):
+            return {name: config[name]}
+
+        with mock.patch.object(fakeredis.FakeStrictRedis, "config_get", side_effect=config_get), \
+                mock.patch.object(fakeredis.FakeStrictRedis, "config_set", side_effect=config.__setitem__), \
+                mock.patch.object(fakeredis.FakeStrictRedis, "bgsave") as mock_bgsave:
+            self._call("0.2.35", load=load)
+            mock_bgsave.assert_called_once()
+            self.assertEqual(config["save"], "3600 1")
+            # Already loaded: nothing written, so nothing paused or snapshotted
+            self._call("0.2.35")
+            mock_bgsave.assert_called_once()
+
+
+class SnapshotsPausedTests(SimpleTestCase):
+    """ import_transcript_json turns off Redis snapshots while loading, then takes one (issue #58) """
+
+    @staticmethod
+    def _redis(save="3600 1 300 100"):
+        r = mock.Mock()
+        r.config_get.return_value = {"save": save}
+        return r
+
+    def test_paused_then_snapshot(self):
+        from cdot_json.management.commands.import_transcript_json import _snapshots_paused
+        r = self._redis()
+        with _snapshots_paused(r):
+            r.config_set.assert_called_once_with("save", "")
+            r.bgsave.assert_not_called()
+        # Snapshot before the save rules are back, so they don't start one first
+        self.assertEqual(r.method_calls[-2:], [mock.call.bgsave(), mock.call.config_set("save", "3600 1 300 100")])
+
+    def test_failed_load_restores_without_snapshot(self):
+        """ A snapshot of a half-loaded db would be what Redis restarts with """
+        from cdot_json.management.commands.import_transcript_json import _snapshots_paused
+        r = self._redis()
+        with self.assertRaises(IOError):
+            with _snapshots_paused(r):
+                raise IOError("download failed")
+        r.bgsave.assert_not_called()
+        r.config_set.assert_called_with("save", "3600 1 300 100")
+
+    def test_sigterm_restores(self):
+        """ systemctl stop sends SIGTERM, which otherwise exits without running 'finally' """
+        import os
+        import signal
+        from cdot_json.management.commands.import_transcript_json import _snapshots_paused
+        previous = signal.getsignal(signal.SIGTERM)
+        r = self._redis()
+        with self.assertRaises(SystemExit):
+            with _snapshots_paused(r):
+                os.kill(os.getpid(), signal.SIGTERM)
+        r.config_set.assert_called_with("save", "3600 1 300 100")
+        self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
+
+    def test_snapshots_off(self):
+        from cdot_json.management.commands.import_transcript_json import _snapshots_paused
+        r = self._redis(save="")
+        with _snapshots_paused(r):
+            pass
+        r.config_set.assert_not_called()
+        r.bgsave.assert_not_called()
+
+    def test_config_unavailable(self):
+        """ CONFIG can be renamed, or denied by an ACL: load anyway """
+        from redis.exceptions import ResponseError
+        from cdot_json.management.commands.import_transcript_json import _snapshots_paused
+        r = mock.Mock()
+        r.config_get.side_effect = ResponseError("unknown command 'config get'")
+        loaded = False
+        with self.assertLogs(level="WARNING"):
+            with _snapshots_paused(r):
+                loaded = True
+        self.assertTrue(loaded)
+        r.config_set.assert_not_called()
+
 
 class IndexViewTests(SimpleTestCase):
     def setUp(self):
