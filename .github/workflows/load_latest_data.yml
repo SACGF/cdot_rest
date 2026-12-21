@@ -60,7 +60,12 @@ jobs:
 
       - name: Load the release
         if: steps.loaded.outputs.cache-hit != 'true'
-        run: python manage.py import_transcript_json latest --clear
+        run: |
+          python manage.py import_transcript_json latest --clear
+          # What config/deploy.sh checks, and the daily update then has nothing to do (issue #51)
+          python manage.py check_redis_schema
+          python manage.py import_transcript_json latest 2>&1 | tee second-run.log
+          grep -q "already loaded, nothing to do" second-run.log
 
       - name: Check the API
         if: steps.loaded.outputs.cache-hit != 'true'

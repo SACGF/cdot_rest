@@ -19,6 +19,8 @@ from cdot.data_release import get_latest_combo_file_urls, get_latest_data_versio
     get_latest_refseqgene_file_url
 from cdot.hgvs.dataproviders import LocalDataProvider
 
+from cdot_rest.redis_data_provider import REDIS_SCHEMA_KEY, REDIS_SCHEMA_VERSION, get_stored_schema_version
+
 
 class Command(BaseCommand):
     ANNOTATION_CONSORTIUMS = ["RefSeq", "Ensembl"]
@@ -43,8 +45,8 @@ class Command(BaseCommand):
         # No extra params - handles automatically
         parser_latest = subparsers.add_parser("latest", help="Automatically retrieve latest from cdot GitHub")
         parser_latest.add_argument('--force', action='store_true',
-                                   help="Load even if the latest compatible release is already loaded (eg to re-index "
-                                        "with new code)")
+                                   help="Load even if the latest compatible release is already loaded (data "
+                                        "written by older code that needs rewriting is reloaded without it)")
         # Skipping is the default. Accepted so installed cdot-update.service files that pass it still work
         parser_latest.add_argument('--if-newer', action='store_true', help=argparse.SUPPRESS)
 
@@ -72,9 +74,12 @@ class Command(BaseCommand):
             if not options.get("force"):
                 loaded_version = live_redis.get("cdot_data_version")
                 if loaded_version is not None and loaded_version.decode() == cdot_data_version:
-                    logging.info("cdot data release %s already loaded, nothing to do", cdot_data_version)
-                    self._check_for_incompatible_release(cdot_data_version)
-                    return
+                    if (loaded_schema := get_stored_schema_version(live_redis)) == REDIS_SCHEMA_VERSION:
+                        logging.info("cdot data release %s already loaded, nothing to do", cdot_data_version)
+                        self._check_for_incompatible_release(cdot_data_version)
+                        return
+                    logging.info("cdot data release %s is loaded with Redis schema %d, this code writes %d - "
+                                 "reloading", cdot_data_version, loaded_schema, REDIS_SCHEMA_VERSION)
 
         staging_db = options.get("staging_db")
         if staging_db is not None:
@@ -89,6 +94,12 @@ class Command(BaseCommand):
             if options.get("clear"):
                 logging.info("Clearing existing data from Redis (--clear)")
                 r.flushdb()
+        # Loading adds to what is there, so data written by older code would be left in its layout (issue #51)
+        stored_schema = get_stored_schema_version(r)
+        schema_current = r.dbsize() == 0 or stored_schema == REDIS_SCHEMA_VERSION
+        if subcommand == "latest" and not schema_current:
+            raise CommandError(f"Redis holds data written by older code (schema {stored_schema}, this code writes "
+                               f"{REDIS_SCHEMA_VERSION}): load with --clear or --staging-db")
 
         try:
             self._load(r, subcommand, options, cdot_data_version, release)
@@ -97,6 +108,14 @@ class Command(BaseCommand):
                 r.flushdb()  # Don't leave a partial copy using RAM
             raise
 
+        if subcommand == "cdot_json":
+            # 'latest' stores it with the release. A file added to data written by older code leaves the old
+            # version, so that 'latest' reloads it
+            if schema_current:
+                r.set(REDIS_SCHEMA_KEY, REDIS_SCHEMA_VERSION)
+            else:
+                logging.warning("Redis holds data written by older code (schema %d, this code writes %d): load "
+                                "with --clear for a consistent layout", stored_schema, REDIS_SCHEMA_VERSION)
         if staging_db is not None:
             self._swap_staging_live(live_redis, r, live_db, staging_db)
         if subcommand == "latest":
@@ -184,6 +203,7 @@ class Command(BaseCommand):
     def _store_release(r: Redis, cdot_data_version, release):
         logging.info("Storing cdot data release %s", cdot_data_version)
         r.set("cdot_data_version", cdot_data_version)
+        r.set(REDIS_SCHEMA_KEY, REDIS_SCHEMA_VERSION)
         # GitHub release dict - link the front page to the actual release page
         if release_url := release.get("html_url"):
             r.set("cdot_release_url", release_url)

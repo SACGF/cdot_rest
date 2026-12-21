@@ -28,8 +28,9 @@ source .venv/bin/activate
 
 Download the latest cdot data [release](https://github.com/SACGF/cdot/releases) (RefSeq and
 Ensembl, GRCh37 + GRCh38 + T2T-CHM13v2.0) straight from GitHub and load it. The release version is
-recorded and shown on the front page. It does nothing if that release is already loaded; pass
-`--force` to load it again (eg so new server code re-indexes it):
+recorded and shown on the front page. It does nothing if that release is already loaded by this
+version of the loader. Data written by an older loader that needs rewriting (`REDIS_SCHEMA_VERSION`) is
+reloaded, which needs `--clear` or `--staging-db`. Pass `--force` to load the release again anyway:
 
 ```bash
 python3 manage.py import_transcript_json latest
@@ -175,6 +176,10 @@ is logged to `/var/lib/cdot_rest/deploys.log`.
 It does not install the systemd units or the nginx config, as the server's copies are edited by hand
 and by Certbot. It lists any that differ from `config/`: merge those by hand (`/lib/systemd/system`
 for the units, then `systemctl daemon-reload`; nginx then `nginx -t && systemctl reload nginx`).
+
+When the loader now writes another Redis schema than the loaded data has (`manage.py check_redis_schema`),
+it starts `cdot-update.service` to reload the data (with `--clear` that is ~20 mins of 503). Until then the
+site serves the data in the old layout, and logs a warning.
 
 When the cdot version changes it prints how to reload the data, needed when the loaded release
 needs the new client (see [Automatic updates](#automatic-updates)).

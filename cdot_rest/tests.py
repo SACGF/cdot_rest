@@ -10,6 +10,8 @@ from django.core.cache import cache
 from django.test import SimpleTestCase
 from django.urls import reverse
 
+from cdot_rest.redis_data_provider import REDIS_SCHEMA_VERSION
+
 
 def _make_transcript(accession):
     """ Minimal transcript payload - shape doesn't matter for these tests, identity does """
@@ -110,6 +112,21 @@ class TranscriptViewTests(SimpleTestCase):
         self.assertEqual(response.status_code, 404)
 
     # --- data release loading (no cdot_data_version) ---
+
+    def test_older_schema_served_and_logged(self):
+        """ Data written by older code is served until 'latest' reloads it (issue #51), and logged once """
+        from cdot_rest import views
+        self.addCleanup(views._logged_schema_mismatches.clear)
+        views._logged_schema_mismatches.clear()
+        self.redis.set("cdot_rest_schema", REDIS_SCHEMA_VERSION)
+        with self.assertNoLogs(level="WARNING"):
+            self.assertEqual(self.client.get(reverse("transcript", args=["NM_000059.3"])).status_code, 200)
+        self.redis.delete("cdot_rest_schema")
+        with self.assertLogs(level="WARNING") as logs:
+            self.assertEqual(self.client.get(reverse("transcript", args=["NM_000059.4"])).status_code, 200)
+            self.assertEqual(self.client.get(reverse("transcript", args=["NM_000059"])).status_code, 200)
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("schema 0", logs.output[0])
 
     def test_loading_is_503_not_cached(self):
         self.redis.delete("cdot_data_version")
@@ -379,6 +396,7 @@ class ScheduledUpdateTests(SimpleTestCase):
         self.live = fakeredis.FakeStrictRedis(server=self.server, db=0)
         self.staging = fakeredis.FakeStrictRedis(server=self.server, db=1)
         self.live.set("cdot_data_version", "0.2.34")
+        self.live.set("cdot_rest_schema", REDIS_SCHEMA_VERSION)
         self.live.set("NM_000059.3", "old")
         self.live.set("refseq_count", 100)
         self.live.set("ensembl_count", 100)
@@ -415,6 +433,39 @@ class ScheduledUpdateTests(SimpleTestCase):
         mock_load = self._call("0.2.34", load=load, args=["--force"])
         mock_load.assert_called_once()
 
+    def test_already_loaded_by_older_code_reloads(self):
+        """ The release is loaded, but by code that wrote another Redis schema (issue #51). No schema key
+            is data loaded before it was recorded """
+        def load(r, *args):
+            Command._store_release(r, "0.2.34", {})
+            r.mset({"refseq_count": 100, "ensembl_count": 100})
+
+        from cdot_json.management.commands.import_transcript_json import Command
+        for stored_schema in [REDIS_SCHEMA_VERSION - 1, None]:
+            with self.subTest(stored_schema=stored_schema):
+                if stored_schema is None:
+                    self.live.delete("cdot_rest_schema")
+                else:
+                    self.live.set("cdot_rest_schema", stored_schema)
+                self._call("0.2.34", load=load).assert_called_once()
+                self.assertEqual(int(self.live.get("cdot_rest_schema")), REDIS_SCHEMA_VERSION)
+                self.assertIsNone(self.live.get("NM_000059.3"))
+
+    def test_older_schema_needs_clean_load(self):
+        """ Loading adds to what is there, so data written by older code must be cleared first """
+        from django.core.management import CommandError, call_command
+        self.live.delete("cdot_rest_schema")
+        with mock.patch(f"{self.MODULE}.Redis", side_effect=self._redis), \
+                mock.patch(f"{self.MODULE}.get_latest_data_version_and_release", return_value=("0.2.35", {})), \
+                mock.patch(f"{self.MODULE}.Command._check_for_incompatible_release"), \
+                mock.patch(f"{self.MODULE}.Command._load") as mock_load:
+            with self.assertRaisesRegex(CommandError, "--clear"):
+                call_command("import_transcript_json", "latest")
+            mock_load.assert_not_called()
+            # --clear (and --staging-db, above) loads it
+            call_command("import_transcript_json", "latest", "--clear")
+            mock_load.assert_called_once()
+
     def test_new_release_swapped_in(self):
         def load(r, *args):
             self.assertEqual(self.live.get("NM_000059.3"), b"old")  # Live untouched while loading
@@ -447,6 +498,37 @@ class ScheduledUpdateTests(SimpleTestCase):
             self._call("0.2.35", load=load)
         self.assertEqual(self.live.get("NM_000059.3"), b"old")
         self.assertEqual(self.staging.dbsize(), 0)
+
+    def test_cdot_json_schema(self):
+        """ A single file stores the schema version if the data is all this code's once it is loaded """
+        import tempfile
+        from django.core.management import call_command
+        with tempfile.NamedTemporaryFile(suffix=".json.gz") as f:
+            f.write(gzip.compress(json.dumps({"transcripts": {}, "genes": {}}).encode()))
+            f.flush()
+            args = ["import_transcript_json", "cdot_json", "--annotation-consortium=RefSeq",
+                    "--cdot-data-version=0.2.34", f.name]
+            with mock.patch(f"{self.MODULE}.Redis", side_effect=self._redis):
+                # Added to data written by older code: left as it was, so 'latest' reloads it
+                self.live.delete("cdot_rest_schema")
+                with self.assertLogs(level="WARNING"):
+                    call_command(*args)
+                self.assertIsNone(self.live.get("cdot_rest_schema"))
+                # Into an empty db, or with --clear
+                for clear_args in [["--clear"], []]:
+                    call_command(*args, *clear_args)
+                    self.assertEqual(int(self.live.get("cdot_rest_schema")), REDIS_SCHEMA_VERSION)
+
+    def test_check_redis_schema(self):
+        """ config/deploy.sh starts the update when this fails """
+        from django.core.management import CommandError, call_command
+        with mock.patch("cdot_json.management.commands.check_redis_schema.Redis", side_effect=self._redis):
+            call_command("check_redis_schema", stdout=io.StringIO())
+            self.live.set("cdot_rest_schema", REDIS_SCHEMA_VERSION - 1)
+            with self.assertRaises(CommandError):
+                call_command("check_redis_schema")
+            self.live.flushdb()  # Nothing loaded
+            call_command("check_redis_schema", stdout=io.StringIO())
 
     def test_incompatible_newer_schema_fails(self):
         from django.core.management import CommandError

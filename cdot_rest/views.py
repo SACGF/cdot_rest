@@ -1,4 +1,5 @@
 import json
+import logging
 import pickle
 from functools import wraps
 
@@ -10,8 +11,8 @@ from django.views.decorators.cache import cache_page
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from cdot_rest.redis_data_provider import RedisDataProvider, UnknownContigError, get_refseqgene_for_lrg, \
-    get_transcript_key
+from cdot_rest.redis_data_provider import REDIS_SCHEMA_KEY, REDIS_SCHEMA_VERSION, RedisDataProvider, \
+    UnknownContigError, get_refseqgene_for_lrg, get_transcript_key
 
 MINUTE_SECONDS = 60
 HOUR_SECONDS = MINUTE_SECONDS * 60
@@ -34,16 +35,33 @@ def _get_redis():
     return redis.Redis(**settings.REDIS_KWARGS)
 
 
+# Stored schema versions already logged as not this code's, so each worker logs a mismatch once
+_logged_schema_mismatches = set()
+
+
+def _check_schema(stored_schema):
+    """ Data written by older code (issue #51) is served anyway, rather than a 503 until it is reloaded:
+        'latest' (cdot-update.service, which deploy.sh starts) reloads it. Logged, to explain odd answers
+        until then """
+    stored_schema = int(stored_schema or 0)
+    if stored_schema != REDIS_SCHEMA_VERSION and stored_schema not in _logged_schema_mismatches:
+        _logged_schema_mismatches.add(stored_schema)
+        logging.warning("Redis data has schema %d, this code reads %d: reload it with "
+                        "'import_transcript_json latest'", stored_schema, REDIS_SCHEMA_VERSION)
+
+
 def require_data_loaded(view_func):
     """ cdot_data_version is stored last when loading a release (and removed by --clear), so if it's
         missing the data is loading or a load failed. Return 503 rather than 404s that clients would
         take as "transcript doesn't exist". Goes outside @cache_page so the 503 is never cached. """
     @wraps(view_func)
     def wrapper(request, *args, **kwargs):
-        if not _get_redis().exists("cdot_data_version"):
+        cdot_data_version, stored_schema = _get_redis().mget("cdot_data_version", REDIS_SCHEMA_KEY)
+        if cdot_data_version is None:
             response = HttpResponse("cdot data is loading, retry later", status=503, content_type="text/plain")
             response["Retry-After"] = str(30 * MINUTE_SECONDS)
             return response
+        _check_schema(stored_schema)
         return view_func(request, *args, **kwargs)
     return wrapper
 

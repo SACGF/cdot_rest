@@ -26,7 +26,7 @@ python3 manage.py test cdot_rest.tests.BatchTranscriptsViewTests.test_mixed_batc
 
 # Load data into Redis (requires a running Redis on localhost:6379, db 0)
 python3 manage.py import_transcript_json latest --clear   # skips if already loaded (what the cdot-update.timer runs)
-python3 manage.py import_transcript_json latest --clear --force   # reload the same release (eg to re-index with new code)
+python3 manage.py import_transcript_json latest --clear --force   # reload the same release (a REDIS_SCHEMA_VERSION bump does this without --force)
 python3 manage.py import_transcript_json cdot_json \
     --annotation-consortium=RefSeq --cdot-data-version=0.2.32 \
     cdot-0.2.32.refseq.GRCh38.json.gz [--clear]
@@ -56,6 +56,12 @@ the views) is the contract that ties the two halves together:
 - `<contig>` → pickled interval tree (region queries)
 - `genes:<contig>` → pickled interval tree of gene symbols (`/genes/region`)
 - `refseq_count` / `ensembl_count` (transcript versions), `alignment_count` (transcript/build pairs), `cdot_data_version`, `cdot_release_url` → front-page metadata
+- `cdot_rest_schema` → `REDIS_SCHEMA_VERSION` (`redis_data_provider.py`) of the loader that wrote the data
+
+**Bump `REDIS_SCHEMA_VERSION` in any change to what the loader writes** (a new key, or a change to what a
+key holds). `latest` then reloads an already-loaded release, and `deploy.sh` starts that reload
+(`check_redis_schema`). Views serve data with an older schema (logging a warning) until it's reloaded, so
+reading code may need to handle the old layout for that window (#51).
 
 **`cdot_rest/views.py`** — plain Django function views, no DRF. Two access styles:
 1. Direct Redis reads via `_get_redis()` for the simple key lookups (transcript, gene, batch).
