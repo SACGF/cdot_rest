@@ -130,7 +130,9 @@ class Command(BaseCommand):
 
 
     def handle(self, *args, **options):
-        live_redis = Redis(**settings.REDIS_KWARGS)
+        # FLUSHDB of a loaded db can block Redis for longer than redis-py waits by default (5s, 10 retries: about 60s)
+        redis_kwargs = {**settings.REDIS_KWARGS, "socket_timeout": None}
+        live_redis = Redis(**redis_kwargs)
         subcommand = options["subcommand"]
         cdot_data_version = release = None
         if subcommand == "latest":
@@ -155,7 +157,7 @@ class Command(BaseCommand):
                 live_db = settings.REDIS_KWARGS.get("db", 0)
                 if staging_db == live_db:
                     raise CommandError(f"--staging-db must differ from the live Redis db ({live_db})")
-                r = Redis(**{**settings.REDIS_KWARGS, "db": staging_db})
+                r = Redis(**{**redis_kwargs, "db": staging_db})
                 logging.info("Loading into staging Redis db %d", staging_db)
                 r.flushdb()
             else:
