@@ -39,6 +39,17 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
 
+      # cdot asks the GitHub API for the releases with no token, and requests without one share a limit
+      # of 60 an hour with every job on the runner's IP address, so they were refused (403, rate limit
+      # exceeded). requests sends the job's token from netrc, as cdot passes no auth of its own
+      - name: Authenticate GitHub API requests
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          netrc="$RUNNER_TEMP/netrc"
+          (umask 077; printf 'machine api.github.com\nlogin x-access-token\npassword %s\n' "$TOKEN" > "$netrc")
+          echo "NETRC=$netrc" >> "$GITHUB_ENV"
+
       - name: Find the latest data release
         id: release
         run: |
